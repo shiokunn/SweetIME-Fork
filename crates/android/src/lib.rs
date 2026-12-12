@@ -184,9 +184,31 @@ pub fn pack_zenz(hf_dir: &Path, out: &Path) -> Result<(), String> {
     result
 }
 
+/// Thermal gate for neural inference, set from the Java side
+/// (`PowerManager.OnThermalStatusListener`). When the device reports a
+/// moderate-or-worse thermal status, live refinement is skipped entirely
+/// and the dictionary candidates are used as-is (adaptive AI: never let
+/// inference make typing slower or hotter than the dictionary path).
+static THERMAL_THROTTLED: AtomicBool = AtomicBool::new(false);
+
+/// Enables or disables the thermal gate. Called from JNI when the Android
+/// thermal status changes.
+pub fn set_thermal_throttled(on: bool) {
+    THERMAL_THROTTLED.store(on, Ordering::Relaxed);
+}
+
+/// Whether neural refinement may run now (thermal headroom available).
+/// The system-load gate lives in the engine (`Session::live_request`).
+pub fn ai_allowed() -> bool {
+    !THERMAL_THROTTLED.load(Ordering::Relaxed)
+}
+
 /// The best conversion of `reading` (with the model when loaded): runs on
 /// a background thread for live conversion.
 pub fn refine(reading: &str, left_context: &str) -> Option<String> {
+    if !ai_allowed() {
+        return None;
+    }
     let conv = converter()?;
     let flag = Arc::new(AtomicBool::new(false));
     *REFINING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&flag));
@@ -236,6 +258,19 @@ pub struct Context {
     /// The field is a password or asks not to be learned from (a private
     /// browser tab); the session learns nothing there if the option is on.
     private_field: bool,
+    /// Per-kana-position flick alternatives reported by the Java side
+    /// (gentle flick correction): for each hiragana position in the
+    /// current reading, the kana the user nearly flicked. Parsed from the
+    /// `setFlickAlts` description (`alt;alt;...`, empty segment = none).
+    flick_alts: Vec<Vec<char>>,
+    /// Converter surfaces from one-char flick substitutions of the
+    /// reading, shown after the typed items. The original reading's
+    /// candidates always keep their place; these only add options.
+    flick_variants: Vec<String>,
+    /// Cache key (reading + alternatives) the variants were built for.
+    flick_cached_for: Option<String>,
+    /// Whether flick alternatives may add candidates (user setting).
+    flick_correction: bool,
     /// The field may contribute Alpha feedback (an ordinary text field), as
     /// the Java side judged from its input type.
     feedback_field: bool,
@@ -261,6 +296,10 @@ impl Context {
             cloud: Vec::new(),
             listed: Vec::new(),
             private_field: false,
+            flick_alts: Vec::new(),
+            flick_variants: Vec::new(),
+            flick_cached_for: None,
+            flick_correction: false,
             feedback_field: false,
             input_type: 0,
             feedback: None,
@@ -415,6 +454,11 @@ impl Context {
             return self.snapshot();
         }
         let index = index - self.typed.len();
+        if let Some(text) = self.flick_variants.get(index).cloned() {
+            self.session.commit_as(&text);
+            return self.snapshot();
+        }
+        let index = index - self.flick_variants.len();
         if let Some(text) = self.cloud.get(index).cloned() {
             if !self.private_field {
                 self.session.commit_as(&text);
@@ -498,6 +542,9 @@ impl Context {
         self.typed.clear();
         self.cloud.clear();
         self.listed.clear();
+        self.flick_alts.clear();
+        self.flick_variants.clear();
+        self.flick_cached_for = None;
     }
 
     /// Reads the settings file again (the settings screen wrote it).
@@ -509,8 +556,92 @@ impl Context {
     /// The live conversion to refine in the background, when the model is
     /// loaded: (reading, left context).
     pub fn live_request(&self) -> Option<(String, String)> {
+        if !ai_allowed() {
+            return None;
+        }
         converter().filter(|c| c.has_reranker())?;
         self.session.live_request()
+    }
+
+    /// Whether gentle flick correction may add candidates.
+    pub fn set_flick_correction(&mut self, on: bool) {
+        self.flick_correction = on;
+        if !on {
+            self.flick_variants.clear();
+            self.flick_cached_for = None;
+        }
+    }
+
+    /// Records the per-position flick alternatives from the Java side:
+    /// segments separated by `;`, one per hiragana position of the reading
+    /// in typing order, each holding the alternative kana characters (possibly
+    /// empty). Alignment is validated against the reading when variants
+    /// are built; a mismatch simply yields no variants.
+    pub fn set_flick_alts(&mut self, desc: &str) {
+        self.flick_alts = desc
+            .split(';')
+            .map(|segment| segment.chars().collect())
+            .collect();
+        self.flick_cached_for = None;
+    }
+
+    /// Builds variant candidates from the flick alternatives: substitute
+    /// one kana at one position, convert with the dictionary, and keep the
+    /// surface only when its cost is within a gentle margin of the
+    /// original reading's best conversion. The original candidates are
+    /// never replaced or reordered by this.
+    fn refresh_flick_variants(&mut self) {
+        if !self.flick_correction || self.private_field {
+            self.flick_variants.clear();
+            return;
+        }
+        let Some((reading, _)) = self.session.live_request() else {
+            return;
+        };
+        let mut key = format!("{reading}\u{1}");
+        for alts in &self.flick_alts {
+            key.extend(alts.iter());
+            key.push(';');
+        }
+        if self.flick_cached_for.as_deref() == Some(&key) {
+            return;
+        }
+        self.flick_cached_for = Some(key);
+        self.flick_variants.clear();
+        let chars: Vec<char> = reading.chars().collect();
+        if chars.is_empty() || chars.len() != self.flick_alts.len() {
+            return;
+        }
+        let Some(conv) = converter() else {
+            return;
+        };
+        let original_cost = conv.convert(&reading, &[], 1).first().map(|c| c.cost);
+        for (pos, alts) in self.flick_alts.iter().enumerate() {
+            for &alt in alts {
+                if alt == chars[pos] || self.flick_variants.len() >= 6 {
+                    continue;
+                }
+                let mut variant: Vec<char> = chars.clone();
+                variant[pos] = alt;
+                let variant: String = variant.into_iter().collect();
+                let Some(best) = conv.convert(&variant, &[], 1).into_iter().next() else {
+                    continue;
+                };
+                // Gentle gate: only surfaces whose dictionary cost is close
+                // to the original reading's best are offered. A wrong flick
+                // usually converts much cheaper than the mistyped reading;
+                // unrelated substitutions cost far more and are dropped.
+                if let Some(orig) = original_cost {
+                    if best.cost > orig + 6000 {
+                        continue;
+                    }
+                }
+                let surface = best.surface();
+                if !surface.is_empty() && !self.flick_variants.contains(&surface) {
+                    self.flick_variants.push(surface);
+                }
+            }
+        }
     }
 
     pub fn cloud_reading(&self) -> Option<String> {
@@ -590,6 +721,12 @@ impl Context {
         if !self.cloud.is_empty() && (!commit.is_empty() || self.cloud_reading().is_none()) {
             self.cloud.clear();
         }
+        if !commit.is_empty() {
+            self.flick_alts.clear();
+            self.flick_variants.clear();
+            self.flick_cached_for = None;
+        }
+        self.refresh_flick_variants();
         self.typed = self.typed_items();
         let p = self.session.preedit();
         let u16_at = |byte: usize| p.text[..byte.min(p.text.len())].encode_utf16().count();
@@ -602,12 +739,15 @@ impl Context {
         };
         self.listed.clear();
         self.listed.extend((0..session_items.len()).filter(|&i| {
-            !self.typed.contains(&session_items[i]) && !self.cloud.contains(&session_items[i])
+            !self.typed.contains(&session_items[i])
+                && !self.flick_variants.contains(&session_items[i])
+                && !self.cloud.contains(&session_items[i])
         }));
-        self.cloud.retain(|item| !self.typed.contains(item));
+        self.cloud.retain(|item| !self.typed.contains(item) && !self.flick_variants.contains(item));
         let items: Vec<&String> = self
             .typed
             .iter()
+            .chain(&self.flick_variants)
             .chain(&self.cloud)
             .chain(self.listed.iter().map(|&i| &session_items[i]))
             .collect();
@@ -1056,5 +1196,71 @@ mod tests {
         assert!(ctx.commit_refined_live(&preview, &left, "公演").is_none());
         let snapshot = ctx.commit_refined_live(&reading, &left, "公演").unwrap();
         assert_eq!(snapshot.split(FIELD).next(), Some("公演"));
+    }
+
+    #[test]
+    fn thermal_gate_blocks_refinement() {
+        set_thermal_throttled(true);
+        assert!(!ai_allowed());
+        assert!(refine("きょう", "").is_none());
+        set_thermal_throttled(false);
+        assert!(ai_allowed());
+    }
+
+    #[test]
+    fn flick_alt_description_parses_per_position() {
+        let mut context = Context::new();
+        context.set_flick_alts("ぐ;ほ;ぽ");
+        assert_eq!(
+            context.flick_alts,
+            vec![vec!['ぐ'], vec!['ほ'], vec!['ぽ']]
+        );
+        context.set_flick_alts(";う;");
+        assert_eq!(context.flick_alts, vec![vec![], vec!['う'], vec![]]);
+    }
+
+    #[test]
+    fn flick_variants_add_but_never_replace_candidates() {
+        let dict = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/system.dict"
+        ));
+        if !dict.exists() {
+            return;
+        }
+        let dir = std::env::temp_dir().join("sweet-android-flick-test");
+        assert!(init(dict, dir.to_str().unwrap()));
+        let mut context = Context::new();
+        context.set_flick_correction(true);
+        for ch in "kao".chars() {
+            context.key(ch as i32).unwrap();
+        }
+        // Near-flick: お typed, う nearly flicked (same key's other direction).
+        context.set_flick_alts(";う");
+        let snapshot = context.snapshot();
+        assert!(
+            !context.flick_variants.is_empty(),
+            "variant of かう should be offered: snapshot={snapshot:?}"
+        );
+        let items = snapshot.split(FIELD).nth(6).unwrap_or("").to_string();
+        for variant in &context.flick_variants {
+            assert!(items.contains(variant), "variant {variant} shown");
+        }
+        // The original reading (かお) and its live conversion (顔) are still
+        // offered, and every variant comes after them: nothing replaced.
+        let pos = |needle: &str| items.split(ITEM).position(|i| i == needle);
+        assert_eq!(pos("顔"), Some(0), "live surface first: {items}");
+        assert_eq!(pos("かお"), Some(1), "typed reading second: {items}");
+        for variant in &context.flick_variants {
+            assert!(pos(variant).unwrap() > 1, "variant after originals: {items}");
+        }
+        // Misaligned alternatives (2 positions for a 2-kana reading after
+        // one more kana is typed) yield no variants.
+        context.set_flick_alts("あ;い;う");
+        let _ = context.snapshot();
+        assert!(context.flick_variants.is_empty());
+        context.set_flick_correction(false);
+        let _ = context.snapshot();
+        assert!(context.flick_variants.is_empty());
     }
 }

@@ -70,6 +70,15 @@ final class Native {
 
     static native void setLeftContext(long ctx, String text);
 
+    /** Per-position flick alternatives ("alt;alt;...", empty segment = none). */
+    static native void setFlickAlts(long ctx, String desc);
+
+    /** Whether gentle flick correction may add candidates. */
+    static native void setFlickCorrection(long ctx, boolean on);
+
+    /** Thermal gate for neural inference (Android thermal status). */
+    static native void setThermalThrottled(boolean on);
+
     /** Frees the converter's caches while the keyboard is hidden. */
     static native void releaseMemory();
 

@@ -33,6 +33,16 @@ final class KeyboardView extends View {
 
         /** Opens the emoji keyboard. */
         void onEmoji();
+
+        /**
+         * A flick key is about to type {@code chosen}: report the kana the
+         * user nearly flicked (other axis near the threshold, or a tap /
+         * flick near the boundary), so the engine can offer them as gentle
+         * correction candidates. Called before {@link #onKey(int)}; empty
+         * when the gesture was unambiguous. The chosen character is typed
+         * exactly as before either way.
+         */
+        default void onFlickAlternatives(String alternatives) {}
     }
 
     static final int SHIFT = -100;
@@ -103,6 +113,7 @@ final class KeyboardView extends View {
     private final List<List<KeyDef>> rows = new ArrayList<>();
     private final Paint keyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bgPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final AudioManager audio;
     private final float density;
@@ -179,6 +190,9 @@ final class KeyboardView extends View {
 
     private float flickStartX;
     private float flickStartY;
+    /** Latest displacement from the flick start point (for alternatives). */
+    private float flickDx;
+    private float flickDy;
     private int flickDirection;
 
     /** Backspace and the arrows act on press and repeat while held. */
@@ -558,9 +572,29 @@ final class KeyboardView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         // Only our own area: the key preview draws outside it, unclipped.
-        keyPaint.setColor(theme.background);
-        canvas.drawRect(0, 0, getWidth(), getHeight(), keyPaint);
-        float radius = theme.radius * density;
+        if (theme.backgroundBitmap != null && getWidth() > 0 && getHeight() > 0) {
+            // Center-crop the user's image, then blend the theme color over
+            // the remainder so labels stay readable at any image opacity.
+            android.graphics.Bitmap bmp = theme.backgroundBitmap;
+            float scale = Math.max(getWidth() / (float) bmp.getWidth(),
+                    getHeight() / (float) bmp.getHeight());
+            float dw = bmp.getWidth() * scale;
+            float dh = bmp.getHeight() * scale;
+            bgPaint.setAlpha(theme.backgroundAlpha);
+            canvas.drawBitmap(bmp, null,
+                    new android.graphics.RectF((getWidth() - dw) / 2, (getHeight() - dh) / 2,
+                            (getWidth() + dw) / 2, (getHeight() + dh) / 2),
+                    bgPaint);
+            keyPaint.setColor(theme.background);
+            keyPaint.setAlpha(255 - theme.backgroundAlpha);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), keyPaint);
+            keyPaint.setAlpha(255);
+        } else {
+            keyPaint.setColor(theme.background);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), keyPaint);
+        }
+        float radius = (theme.radiusOverride >= 0 ? theme.radiusOverride : theme.radius) * density;
+        keyPaint.setAlpha(theme.keyAlpha);
         for (List<KeyDef> row : rows) {
             for (KeyDef k : row) {
                 boolean on = (k.code == SHIFT && upper()) || k.code == Native.KEY_ENTER;
@@ -634,6 +668,7 @@ final class KeyboardView extends View {
                 textPaint.setFakeBoldText(false);
             }
         }
+        keyPaint.setAlpha(255);
         // Keep previews above the pressed key and clear of the finger.
         if (keyPreview && pressed != null && pressed.flick != null) {
             drawFlickGuide(canvas, pressed);
@@ -662,6 +697,36 @@ final class KeyboardView extends View {
     private char flickChar(KeyDef key, int direction) {
         char ch = key.flick.charAt(direction);
         return english && upper() ? Character.toUpperCase(ch) : ch;
+    }
+
+    /**
+     * Kana this gesture nearly selected: the other axis's flick when it
+     * also passed 0.6x the threshold, a tap when a flick barely passed, or
+     * the dominant flick when a tap nearly passed. Empty string when the
+     * gesture was unambiguous. Never contains the chosen character.
+     */
+    private String flickAlternatives(KeyDef key, char chosen) {
+        float threshold = FLICK_THRESHOLD_DP * density;
+        float adx = Math.abs(flickDx);
+        float ady = Math.abs(flickDy);
+        StringBuilder out = new StringBuilder(2);
+        java.util.function.IntConsumer add = dir -> {
+            char alt = flickChar(key, dir);
+            if (alt != ' ' && alt != chosen && alt >= '぀' && alt <= 'ゟ'
+                    && out.indexOf(String.valueOf(alt)) < 0) {
+                out.append(alt);
+            }
+        };
+        if (flickDirection == 1 || flickDirection == 3) {
+            if (ady >= threshold * 0.6f) add.accept(flickDy < 0 ? 2 : 4);
+            if (Math.max(adx, ady) < threshold * 1.5f) add.accept(0);
+        } else if (flickDirection == 2 || flickDirection == 4) {
+            if (adx >= threshold * 0.6f) add.accept(flickDx < 0 ? 1 : 3);
+            if (Math.max(adx, ady) < threshold * 1.5f) add.accept(0);
+        } else if (Math.max(adx, ady) >= threshold * 0.55f) {
+            add.accept(adx >= ady ? (flickDx < 0 ? 1 : 3) : (flickDy < 0 ? 2 : 4));
+        }
+        return out.toString();
     }
 
     private void drawFlickGuide(Canvas canvas, KeyDef key) {
@@ -849,6 +914,8 @@ final class KeyboardView extends View {
     private void updateFlick(float x, float y) {
         float dx = x - flickStartX;
         float dy = y - flickStartY;
+        flickDx = dx;
+        flickDy = dy;
         float threshold = FLICK_THRESHOLD_DP * density;
         int direction = 0;
         if (Math.max(Math.abs(dx), Math.abs(dy)) >= threshold) {
@@ -993,6 +1060,15 @@ final class KeyboardView extends View {
             case FLICK: {
                 char ch = flickChar(k, flickDirection);
                 if (ch == ' ') return;
+                // Gentle flick correction: report nearly-flicked kana (the
+                // other axis was also past half the threshold, or the
+                // gesture stopped near the tap/flick boundary) before the
+                // chosen character is typed. Hiragana flick keys only; the
+                // engine validates alignment and never replaces the typed
+                // reading's own candidates.
+                if (!english && ch >= '぀' && ch <= 'ゟ') {
+                    listener.onFlickAlternatives(flickAlternatives(k, ch));
+                }
                 if (ch >= 'A' && ch <= 'Z' && !capsLock) {
                     shift = false;
                     invalidate();

@@ -10,7 +10,7 @@ use sweet_engine::{UserDictionary, alpha_feedback, user_dict::DEFAULT_POS};
 
 use super::{
     Context, FIELD, cancel_refine, converter, feedback_debug, init, pack_zenz, refine,
-    refresh_converter,
+    refresh_converter, set_thermal_throttled,
 };
 
 fn guard<T>(default: T, f: impl FnOnce() -> T) -> T {
@@ -307,6 +307,43 @@ pub unsafe extern "system" fn Java_io_github_sweetime_Native_setLeftContext(
     let Some(c) = (unsafe { ctx(p) }) else { return };
     let t = to_string(&mut env, &text);
     guard((), || c.set_left_context(&t));
+}
+
+/// # Safety
+/// `p` is a live context.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_sweetime_Native_setFlickAlts(
+    mut env: JNIEnv,
+    _: JClass,
+    p: jlong,
+    desc: JString,
+) {
+    let Some(c) = (unsafe { ctx(p) }) else { return };
+    let t = to_string(&mut env, &desc);
+    guard((), || c.set_flick_alts(&t));
+}
+
+/// # Safety
+/// `p` is a live context.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_sweetime_Native_setFlickCorrection(
+    _: JNIEnv,
+    _: JClass,
+    p: jlong,
+    on: jboolean,
+) {
+    let Some(c) = (unsafe { ctx(p) }) else { return };
+    guard((), || c.set_flick_correction(on != 0));
+}
+
+/// Sets the thermal gate for neural inference (Android thermal status).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sweetime_Native_setThermalThrottled(
+    _: JNIEnv,
+    _: JClass,
+    on: jboolean,
+) {
+    guard((), || set_thermal_throttled(on != 0));
 }
 
 /// # Safety
