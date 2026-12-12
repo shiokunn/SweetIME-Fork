@@ -31,8 +31,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Pinned toolchain (keep in step with scripts/setup-android-build.sh).
-  RUST_TOOLCHAIN: '1.96.0'
+  # Toolchain: latest stable. Rust 1.96.0 was tried first and rejects the
+  # NEON dotprod intrinsics used by crates/zenz (unstable feature
+  # `stdarch_neon_dotprod`, run 48936103268); upstream code assumes a newer
+  # stable where they are usable without a feature attribute. The resolved
+  # rustc version is printed in the build summary. Keep in step with
+  # scripts/setup-android-build.sh.
+  RUST_TOOLCHAIN: 'stable'
   CARGO_NDK_VERSION: '4.1.2'
   ANDROID_PLATFORM: '36'
   BUILD_TOOLS: '36.0.0'
@@ -151,6 +156,7 @@ jobs:
             echo "- Built (UTC): $(date -u +%FT%TZ)"
             echo "- SHA-256: \`$(cut -d' ' -f1 out/SweetIME-Android.apk.sha256)\`"
             echo "- ABI: arm64-v8a (debug-signed; not a release signature)"
+            echo "- rustc: \`$(rustc --version)\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the APK artifact
