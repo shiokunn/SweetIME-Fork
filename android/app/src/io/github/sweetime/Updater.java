@@ -39,7 +39,8 @@ import java.security.NoSuchAlgorithmException;
  * the size and SHA-256 GitHub publishes, and handed to the system installer.
  */
 final class Updater {
-    static final String REPO = "frost-1256/sweet-ime";
+    // SweetIME Fork: check this fork's releases, not upstream's.
+    static final String REPO = "shiokunn/SweetIME-Fork";
     static final String APK = "SweetIME-Android.apk";
     /** Keyboard preference: check automatically (on by default, as on the desktop). */
     static final String AUTO_CHECK = "update_check";
