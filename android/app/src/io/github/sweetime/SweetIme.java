@@ -52,43 +52,9 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private long ctx;
     private Theme theme;
     private LinearLayout inputRoot;
-    /** Full-window background photo layer (behind the root layout). */
-    private View bgView;
-
-    /** Draws the user's background image across the whole IME window
-     * (toolbar included), blended over the theme color. Reads the current
-     * theme on every draw so settings changes apply without recreating
-     * the input view. */
-    private final class BgView extends View {
-        private final android.graphics.Paint paint = new android.graphics.Paint(
-                android.graphics.Paint.FILTER_BITMAP_FLAG);
-
-        BgView() {
-            super(SweetIme.this);
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            Theme t = theme;
-            if (t == null) return;
-            paint.setColor(t.background);
-            paint.setAlpha(255);
-            canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
-            if (t.backgroundBitmap != null && getWidth() > 0 && getHeight() > 0) {
-                android.graphics.Bitmap bmp = t.backgroundBitmap;
-                float scale = Math.max(getWidth() / (float) bmp.getWidth(),
-                        getHeight() / (float) bmp.getHeight());
-                float dw = bmp.getWidth() * scale;
-                float dh = bmp.getHeight() * scale;
-                paint.setAlpha(t.backgroundAlpha);
-                canvas.drawBitmap(bmp, null,
-                        new android.graphics.RectF((getWidth() - dw) / 2, (getHeight() - dh) / 2,
-                                (getWidth() + dw) / 2, (getHeight() + dh) / 2),
-                        paint);
-                paint.setAlpha(255);
-            }
-        }
-    }
+    /** Host window frame; draws the background photo in onDraw (behind
+     * all children) when one is configured. */
+    private FrameLayout hostView;
     /** The candidate bar and its buttons, above the keys. */
     private View toolbarRow;
     private KeyboardView keyboard;
@@ -546,12 +512,42 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             v.setPadding(0, 0, 0, bottomInset(insets));
             return insets;
         });
-        FrameLayout host = new FrameLayout(this);
-        host.setClipChildren(false);
-        bgView = new BgView();
+        // The host draws the background photo behind its children (in
+        // onDraw, not as an extra MATCH_PARENT child, which would distort
+        // the IME window's measured height). No photo -> no drawing, so
+        // the plain-theme path costs nothing.
+        FrameLayout host = new FrameLayout(this) {
+            private final android.graphics.Paint bgPaint = new android.graphics.Paint(
+                    android.graphics.Paint.FILTER_BITMAP_FLAG);
+            {
+                setWillNotDraw(false);
+            }
+            @Override
+            protected void onDraw(android.graphics.Canvas canvas) {
+                Theme t = theme;
+                if (t == null || t.backgroundBitmap == null
+                        || getWidth() == 0 || getHeight() == 0) {
+                    return;
+                }
+                bgPaint.setColor(t.background);
+                bgPaint.setAlpha(255);
+                canvas.drawRect(0, 0, getWidth(), getHeight(), bgPaint);
+                android.graphics.Bitmap bmp = t.backgroundBitmap;
+                float scale = Math.max(getWidth() / (float) bmp.getWidth(),
+                        getHeight() / (float) bmp.getHeight());
+                float dw = bmp.getWidth() * scale;
+                float dh = bmp.getHeight() * scale;
+                bgPaint.setAlpha(t.backgroundAlpha);
+                canvas.drawBitmap(bmp, null,
+                        new android.graphics.RectF((getWidth() - dw) / 2, (getHeight() - dh) / 2,
+                                (getWidth() + dw) / 2, (getHeight() + dh) / 2),
+                        bgPaint);
+                bgPaint.setAlpha(255);
+            }
+        };
+        hostView = host;
         theme.backgroundDrawnByHost = true;
-        host.addView(bgView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        host.setClipChildren(false);
         host.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         host.addView(createHardwareCandidates(), new FrameLayout.LayoutParams(
@@ -782,8 +778,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private void refreshTheme() {
         Theme t = Theme.of(this);
         theme = t;
-        t.backgroundDrawnByHost = bgView != null;
-        if (bgView != null) bgView.invalidate();
+        t.backgroundDrawnByHost = hostView != null;
+        if (hostView != null) hostView.invalidate();
         if (inputRoot != null) {
             inputRoot.setBackgroundColor(t.backgroundBitmap != null ? 0 : t.background);
             panelTitle.setTextColor(t.text);
