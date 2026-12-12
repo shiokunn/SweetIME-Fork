@@ -45,6 +45,12 @@ final class Prefs {
     static final String BG_IMAGE = "bg_image";
     /** Background image opacity 0..100 (percent). */
     static final String BG_ALPHA = "bg_alpha";
+    /** Background image crop rectangle, permille of the source image
+     * (left/top/right/bottom). Default is the full image. */
+    static final String BG_CROP_L = "bg_crop_l";
+    static final String BG_CROP_T = "bg_crop_t";
+    static final String BG_CROP_R = "bg_crop_r";
+    static final String BG_CROP_B = "bg_crop_b";
     /** Key fill opacity 0..100 (percent). */
     static final String KEY_ALPHA = "key_alpha";
     /** Key corner radius in dp x10; -1 = follow the theme. */

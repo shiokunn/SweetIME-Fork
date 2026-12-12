@@ -30,6 +30,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".BgCropActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+
         <!-- Images from the clipboard history, readable only by the editor
              they are pasted into. -->
         <provider

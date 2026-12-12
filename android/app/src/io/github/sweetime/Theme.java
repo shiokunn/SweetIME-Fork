@@ -67,12 +67,18 @@ final class Theme {
     private static Bitmap cachedBgBitmap;
     private static String cachedBgKey;
 
-    /** Loads (and caches) the user's background image, downscaled. */
+    /** Loads (and caches) the user's background image, downscaled and
+     * cropped to the saved crop rectangle (BG_CROP_* permille). */
     private static Bitmap loadBackground(Context c) {
         String path = Prefs.text(c, Prefs.BG_IMAGE, "");
         if (path == null || path.isEmpty()) return null;
+        int cropL = Prefs.number(c, Prefs.BG_CROP_L, 0);
+        int cropT = Prefs.number(c, Prefs.BG_CROP_T, 0);
+        int cropR = Prefs.number(c, Prefs.BG_CROP_R, 1000);
+        int cropB = Prefs.number(c, Prefs.BG_CROP_B, 1000);
         File f = new File(path);
-        String key = path + "@" + f.lastModified() + ":" + f.length();
+        String key = path + "@" + f.lastModified() + ":" + f.length()
+                + "#" + cropL + "," + cropT + "," + cropR + "," + cropB;
         synchronized (Theme.class) {
             if (key.equals(cachedBgKey)) return cachedBgBitmap;
             Bitmap bitmap = null;
@@ -88,6 +94,19 @@ final class Theme {
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inSampleSize = sample;
                 bitmap = BitmapFactory.decodeFile(path, opts);
+                if (bitmap != null && cropR > cropL && cropB > cropT) {
+                    int w = bitmap.getWidth();
+                    int h = bitmap.getHeight();
+                    int x = Math.max(0, Math.min(w - 1, cropL * w / 1000));
+                    int y = Math.max(0, Math.min(h - 1, cropT * h / 1000));
+                    int cw = Math.max(1, Math.min(w - x, (cropR - cropL) * w / 1000));
+                    int ch = Math.max(1, Math.min(h - y, (cropB - cropT) * h / 1000));
+                    if (x > 0 || y > 0 || cw < w || ch < h) {
+                        Bitmap cropped = Bitmap.createBitmap(bitmap, x, y, cw, ch);
+                        if (cropped != bitmap) bitmap.recycle();
+                        bitmap = cropped;
+                    }
+                }
             } catch (RuntimeException ignored) {
                 bitmap = null;
             }
@@ -99,17 +118,22 @@ final class Theme {
 
     /** Applies the user's appearance overrides (alpha/radius/background). */
     private static Theme withUserOverrides(Context c, Theme t) {
-        int keyAlphaPct = Math.max(0, Math.min(100, Prefs.number(c, Prefs.KEY_ALPHA, 100)));
+        t.backgroundBitmap = loadBackground(c);
+        // With a background photo and no explicit key-opacity choice yet,
+        // default to translucent keys so the photo shows through (the
+        // settings slider still overrides this, down to the floor below).
+        boolean keyAlphaUnset = !Prefs.keyboard(c).contains(Prefs.KEY_ALPHA);
+        int keyAlphaDef = (t.backgroundBitmap != null && keyAlphaUnset) ? 45 : 100;
+        int keyAlphaPct = Math.max(0, Math.min(100, Prefs.number(c, Prefs.KEY_ALPHA, keyAlphaDef)));
         t.keyAlpha = keyAlphaPct * 255 / 100;
         int radius10 = Prefs.number(c, Prefs.KEY_RADIUS_DP10, -1);
         t.radiusOverride = radius10 >= 0 ? radius10 / 10f : -1;
-        t.backgroundBitmap = loadBackground(c);
         int bgPct = Math.max(0, Math.min(100, Prefs.number(c, Prefs.BG_ALPHA, 60)));
         t.backgroundAlpha = bgPct * 255 / 100;
         if (t.backgroundBitmap != null) {
             // Contrast floor: translucent keys over a busy photo need a
             // minimum fill opacity or labels disappear into the image.
-            t.keyAlpha = Math.max(t.keyAlpha, 110);
+            t.keyAlpha = Math.max(t.keyAlpha, 70);
         }
         return t;
     }
