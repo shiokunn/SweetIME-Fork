@@ -526,7 +526,12 @@ public final class SettingsActivity extends Activity {
         keys.addView(prefToggle("キーの枠",
                 "キーの背景と影を表示します。オフにすると、押したキーと Enter などの強調キーのほかは文字だけを表示します。",
                 Prefs.KEY_BORDERS, true));
-        keys.addView(percentSlider("キーの透明度", Prefs.KEY_ALPHA, Prefs.number(this, Prefs.KEY_ALPHA, 100)));
+        // Effective key opacity: with a background photo and no explicit
+        // choice yet, keys default to translucent (see Theme).
+        boolean hasBg = !Prefs.text(this, Prefs.BG_IMAGE, "").isEmpty();
+        boolean keyAlphaUnset = !Prefs.keyboard(this).contains(Prefs.KEY_ALPHA);
+        int keyAlphaNow = Prefs.number(this, Prefs.KEY_ALPHA, (hasBg && keyAlphaUnset) ? 45 : 100);
+        keys.addView(percentSlider("キーの透明度", Prefs.KEY_ALPHA, keyAlphaNow));
         keys.addView(radiusSlider());
         LinearLayout bg = card("背景画像");
         TextView bgNote = text("選んだ画像をキーボードの背景に表示します。薄く表示すると文字が読みやすくなります。キーボードを開くと反映されます。", 13, theme.subText);
@@ -541,6 +546,9 @@ public final class SettingsActivity extends Activity {
         });
         bg.addView(chooseBg);
         if (!Prefs.text(this, Prefs.BG_IMAGE, "").isEmpty()) {
+            Button cropBg = button("切り抜く範囲を選ぶ");
+            cropBg.setOnClickListener(v -> startActivity(new Intent(this, BgCropActivity.class)));
+            bg.addView(cropBg);
             Button clearBg = button("背景画像を取り除く");
             clearBg.setOnClickListener(v -> {
                 Prefs.putText(this, Prefs.BG_IMAGE, "");
@@ -549,7 +557,7 @@ public final class SettingsActivity extends Activity {
             });
             bg.addView(clearBg);
         }
-        bg.addView(percentSlider("背景の濃さ", Prefs.BG_ALPHA, Prefs.number(this, Prefs.BG_ALPHA, 85)));
+        bg.addView(percentSlider("背景の濃さ", Prefs.BG_ALPHA, Prefs.number(this, Prefs.BG_ALPHA, 60)));
     }
 
     /** A 0..100% slider saved as `key` in the keyboard preferences. */
@@ -670,12 +678,18 @@ public final class SettingsActivity extends Activity {
                 while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
             }
             Prefs.putText(this, Prefs.BG_IMAGE, out.getAbsolutePath());
-            Toast.makeText(this, "背景画像を設定しました。キーボードを開くと反映されます。", Toast.LENGTH_SHORT).show();
+            // A new image starts uncropped; let the user choose the range.
+            Prefs.putNumber(this, Prefs.BG_CROP_L, 0);
+            Prefs.putNumber(this, Prefs.BG_CROP_T, 0);
+            Prefs.putNumber(this, Prefs.BG_CROP_R, 1000);
+            Prefs.putNumber(this, Prefs.BG_CROP_B, 1000);
+            Toast.makeText(this, "背景画像を設定しました。切り抜く範囲を選んでください。", Toast.LENGTH_SHORT).show();
         } catch (java.io.IOException | RuntimeException e) {
             Toast.makeText(this, "背景画像を読み込めませんでした。", Toast.LENGTH_SHORT).show();
             return;
         }
         if (THEME.equals(page)) show(THEME);
+        startActivity(new Intent(this, BgCropActivity.class));
     }
 
     @SuppressWarnings("deprecation")
