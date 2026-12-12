@@ -2,7 +2,7 @@ name: Android APK build (fork)
 
 on:
   push:
-    branches: [main, 'phase1/**']
+    branches: [main, 'phase1/**', 'feat/**']
     paths:
       - 'android/**'
       - 'crates/**'
@@ -73,8 +73,18 @@ jobs:
           cargo check --locked -p sweet-engine -p sweet-zenz -p sweet-dictc
           cargo check --locked -p sweet-android --target aarch64-linux-android
 
-      - name: Rust tests (engine + zenz, serial like upstream CI)
-        run: cargo test --locked -p sweet-engine -p sweet-zenz -- --test-threads=1
+      - name: Rust tests (engine + zenz + android bridge, serial like upstream CI)
+        run: cargo test --locked -p sweet-engine -p sweet-zenz -p sweet-android -- --test-threads=1
+
+      - name: Nazuna prototype test (real xsmall GGUF, pinned revision)
+        env:
+          SWEET_NAZUNA_GGUF: ${{ runner.temp }}/nazuna-xsmall-q8_0.gguf
+          SWEET_NAZUNA_TOKENIZER: ${{ runner.temp }}/nazuna-tokenizer.json
+        run: |
+          rev=100e7793daa434b1fbdf30976888c9db73c15d80
+          curl -fL -o "$SWEET_NAZUNA_GGUF" "https://huggingface.co/KazumaNaka/nazuna/resolve/$rev/gguf/nazuna-xsmall-q8_0.gguf"
+          curl -fL -o "$SWEET_NAZUNA_TOKENIZER" "https://huggingface.co/KazumaNaka/nazuna/resolve/$rev/xsmall/tokenizer.json"
+          cargo test --locked -p sweet-nazuna -- --test-threads=1
 
   build-apk:
     name: Build arm64 APK
@@ -135,6 +145,9 @@ jobs:
       - name: Build the system dictionary
         if: steps.dict-cache.outputs.cache-hit != 'true'
         run: sh scripts/build-dictionary.sh data/system.dict
+
+      - name: Android bridge tests (host, dictionary present)
+        run: cargo test --locked -p sweet-android --lib -- --test-threads=1
 
       - name: Build the Android APK (arm64-v8a)
         env:

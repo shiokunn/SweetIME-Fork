@@ -4065,6 +4065,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sweet-nazuna"
+version = "2.1.0"
+dependencies = [
+ "serde_json",
+ "sweet-zenz",
+]
+
+[[package]]
 name = "sweet-server"
 version = "2.1.0"
 dependencies = [

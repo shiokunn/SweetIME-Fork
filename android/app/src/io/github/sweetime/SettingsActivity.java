@@ -67,6 +67,7 @@ public final class SettingsActivity extends Activity {
     private static final String THEME = "theme";
     private static final String ABOUT = "about";
     private static final int PICK_FONT = 1;
+    private static final int PICK_BG = 2;
     /** The largest zenz download (the small model is about 380 MB). */
     private static final long MAX_MODEL_BYTES = 500L * 1024 * 1024;
 
@@ -475,6 +476,10 @@ public final class SettingsActivity extends Activity {
                 Prefs.NUMBER_PAD, true));
         layout.addView(heightSlider("キーの高さ（QWERTY）", Prefs.KEY_HEIGHT_DP, Prefs.keyHeightDp(this)));
         layout.addView(heightSlider("キーの高さ（フリック）", Prefs.FLICK_KEY_HEIGHT_DP, Prefs.flickKeyHeightDp(this)));
+        layout.addView(prefToggle("フリック誤入力の候補",
+                "はじく方向を間違えたかなを、変換候補の後ろに追加します。元の入力はそのまま優先され、置き換えられません。",
+                Prefs.FLICK_CORRECTION, true));
+        layout.addView(choice("片手モード", new String[] {"オフ", "左寄せ", "右寄せ"}, Prefs.ONE_HAND, 0));
         layout.addView(choice("QWERTY の句読点キーの幅", new String[] {"細め", "標準", "広め"}, Prefs.PUNCTUATION_WIDTH, 1));
         LinearLayout feedback = card("押したときの反応");
         feedback.addView(prefToggle("キーのプレビュー", "押したキーを大きく表示します。", Prefs.KEY_PREVIEW, true));
@@ -521,6 +526,94 @@ public final class SettingsActivity extends Activity {
         keys.addView(prefToggle("キーの枠",
                 "キーの背景と影を表示します。オフにすると、押したキーと Enter などの強調キーのほかは文字だけを表示します。",
                 Prefs.KEY_BORDERS, true));
+        keys.addView(percentSlider("キーの透明度", Prefs.KEY_ALPHA, Prefs.number(this, Prefs.KEY_ALPHA, 100)));
+        keys.addView(radiusSlider());
+        LinearLayout bg = card("背景画像");
+        TextView bgNote = text("選んだ画像をキーボードの背景に表示します。薄く表示すると文字が読みやすくなります。キーボードを開くと反映されます。", 13, theme.subText);
+        bgNote.setPadding(0, 0, 0, dp(6));
+        bg.addView(bgNote);
+        Button chooseBg = button("背景画像を選ぶ");
+        chooseBg.setOnClickListener(v -> {
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            picker.setType("image/*");
+            picker.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(picker, PICK_BG);
+        });
+        bg.addView(chooseBg);
+        if (!Prefs.text(this, Prefs.BG_IMAGE, "").isEmpty()) {
+            Button clearBg = button("背景画像を取り除く");
+            clearBg.setOnClickListener(v -> {
+                Prefs.putText(this, Prefs.BG_IMAGE, "");
+                show(THEME);
+                Toast.makeText(this, "背景画像を取り除きました。キーボードを開くと反映されます。", Toast.LENGTH_SHORT).show();
+            });
+            bg.addView(clearBg);
+        }
+        bg.addView(percentSlider("背景の濃さ", Prefs.BG_ALPHA, Prefs.number(this, Prefs.BG_ALPHA, 85)));
+    }
+
+    /** A 0..100% slider saved as `key` in the keyboard preferences. */
+    private View percentSlider(String title, String key, int currentPct) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(10), 0, dp(6));
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.addView(text(title, 16, theme.text), new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        int clamped = Math.max(0, Math.min(100, currentPct));
+        TextView value = text(clamped + "%", 14, theme.subText);
+        head.addView(value);
+        col.addView(head);
+        android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setMax(100);
+        bar.setProgress(clamped);
+        bar.setProgressTintList(ColorStateList.valueOf(theme.accent));
+        bar.setThumbTintList(ColorStateList.valueOf(theme.accent));
+        bar.setContentDescription(title);
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar s, int progress, boolean user) {
+                value.setText(progress + "%");
+                if (user) Prefs.keyboard(SettingsActivity.this).edit().putInt(key, progress).apply();
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar s) {}
+        });
+        col.addView(bar);
+        return col;
+    }
+
+    /** Key corner radius slider; the leftmost step follows the theme (-1). */
+    private View radiusSlider() {
+        String title = "キーの角丸";
+        int stored10 = Prefs.number(this, Prefs.KEY_RADIUS_DP10, -1);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, dp(10), 0, dp(6));
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.addView(text(title, 16, theme.text), new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView value = text(stored10 < 0 ? "テーマに従う" : (stored10 / 10) + "dp", 14, theme.subText);
+        head.addView(value);
+        col.addView(head);
+        android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setMax(31);
+        bar.setProgress(stored10 < 0 ? 0 : stored10 / 10 + 1);
+        bar.setProgressTintList(ColorStateList.valueOf(theme.accent));
+        bar.setThumbTintList(ColorStateList.valueOf(theme.accent));
+        bar.setContentDescription(title);
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar s, int progress, boolean user) {
+                int dpv = progress - 1;
+                value.setText(dpv < 0 ? "テーマに従う" : dpv + "dp");
+                if (user) Prefs.keyboard(SettingsActivity.this).edit().putInt(Prefs.KEY_RADIUS_DP10, dpv * 10).apply();
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar s) {}
+        });
+        col.addView(bar);
+        return col;
     }
 
     private void fontCard() {
@@ -565,11 +658,36 @@ public final class SettingsActivity extends Activity {
         startActivityForResult(picker, PICK_FONT);
     }
 
+    /** Copies the picked background image into private storage. */
+    private void importBackground(Uri uri) {
+        try {
+            java.io.File out = new java.io.File(getFilesDir(), "theme-bg.dat");
+            try (java.io.InputStream in = getContentResolver().openInputStream(uri);
+                 java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+                if (in == null) throw new java.io.IOException("no stream");
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            }
+            Prefs.putText(this, Prefs.BG_IMAGE, out.getAbsolutePath());
+            Toast.makeText(this, "背景画像を設定しました。キーボードを開くと反映されます。", Toast.LENGTH_SHORT).show();
+        } catch (java.io.IOException | RuntimeException e) {
+            Toast.makeText(this, "背景画像を読み込めませんでした。", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (THEME.equals(page)) show(THEME);
+    }
+
     @SuppressWarnings("deprecation")
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK_FONT || result != RESULT_OK || data == null || data.getData() == null) return;
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (request == PICK_BG) {
+            importBackground(data.getData());
+            return;
+        }
+        if (request != PICK_FONT) return;
         Uri uri = data.getData();
         Context context = getApplicationContext();
         fontImporting = true;

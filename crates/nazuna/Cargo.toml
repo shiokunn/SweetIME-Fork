@@ -1,0 +1,10 @@
+[package]
+name = "sweet-nazuna"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Prototype Nazuna (bidirectional context reranker) scoring over the sweet-zenz Llama forward pass"
+
+[dependencies]
+sweet-zenz = { path = "../zenz" }
+serde_json = "1"

@@ -2,8 +2,12 @@ package io.github.sweetime;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.os.Build;
+
+import java.io.File;
 
 /**
  * Keyboard colors and key shapes. The Sweet themes follow or fix light and
@@ -48,6 +52,59 @@ final class Theme {
     float pressedRadius = 8;
     /** Bold labels on the function keys. */
     boolean boldFunctions;
+    /** User key-fill opacity 0..255 (Prefs.KEY_ALPHA). */
+    int keyAlpha = 255;
+    /** User key corner radius in dp, or -1 to follow the theme. */
+    float radiusOverride = -1;
+    /** User background image (downscaled), or null for a plain color. */
+    Bitmap backgroundBitmap;
+    /** Background image opacity 0..255; the theme color fills the rest. */
+    int backgroundAlpha = 255;
+
+    private static Bitmap cachedBgBitmap;
+    private static String cachedBgKey;
+
+    /** Loads (and caches) the user's background image, downscaled. */
+    private static Bitmap loadBackground(Context c) {
+        String path = Prefs.text(c, Prefs.BG_IMAGE, "");
+        if (path == null || path.isEmpty()) return null;
+        File f = new File(path);
+        String key = path + "@" + f.lastModified() + ":" + f.length();
+        synchronized (Theme.class) {
+            if (key.equals(cachedBgKey)) return cachedBgBitmap;
+            Bitmap bitmap = null;
+            try {
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(path, bounds);
+                int sample = 1;
+                while (bounds.outWidth / (sample * 2) >= 1080
+                        && bounds.outHeight / (sample * 2) >= 1080) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                bitmap = BitmapFactory.decodeFile(path, opts);
+            } catch (RuntimeException ignored) {
+                bitmap = null;
+            }
+            cachedBgBitmap = bitmap;
+            cachedBgKey = key;
+            return bitmap;
+        }
+    }
+
+    /** Applies the user's appearance overrides (alpha/radius/background). */
+    private static Theme withUserOverrides(Context c, Theme t) {
+        int keyAlphaPct = Math.max(0, Math.min(100, Prefs.number(c, Prefs.KEY_ALPHA, 100)));
+        t.keyAlpha = keyAlphaPct * 255 / 100;
+        int radius10 = Prefs.number(c, Prefs.KEY_RADIUS_DP10, -1);
+        t.radiusOverride = radius10 >= 0 ? radius10 / 10f : -1;
+        t.backgroundBitmap = loadBackground(c);
+        int bgPct = Math.max(0, Math.min(100, Prefs.number(c, Prefs.BG_ALPHA, 85)));
+        t.backgroundAlpha = bgPct * 255 / 100;
+        return t;
+    }
 
     private Theme(boolean dark) {
         this.dark = dark;
@@ -61,28 +118,40 @@ final class Theme {
     static Theme of(Context c, int setting) {
         int night = c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean systemDark = night == Configuration.UI_MODE_NIGHT_YES;
+        Theme theme;
         switch (setting) {
             case 1:
-                return sweet(false);
+                theme = sweet(false);
+                break;
             case 2:
-                return sweet(true);
+                theme = sweet(true);
+                break;
             case MATERIAL:
-                return material(c, systemDark, false);
+                theme = material(c, systemDark, false);
+                break;
             case EXPRESSIVE:
-                return material(c, systemDark, true);
+                theme = material(c, systemDark, true);
+                break;
             case 5:
-                return palette(false, 0xfff4f7, 0xffffff, 0xf5c6d6, 0xf3a5c0, 0x4a2332, 0xa06a7d, 0xe85a8a);
+                theme = palette(false, 0xfff4f7, 0xffffff, 0xf5c6d6, 0xf3a5c0, 0x4a2332, 0xa06a7d, 0xe85a8a);
+                break;
             case 6:
-                return palette(false, 0xeef3e6, 0xfbfdf7, 0xd3dfc3, 0xb4c99c, 0x26331c, 0x6b7a5c, 0x4f8032);
+                theme = palette(false, 0xeef3e6, 0xfbfdf7, 0xd3dfc3, 0xb4c99c, 0x26331c, 0x6b7a5c, 0x4f8032);
+                break;
             case 7:
-                return palette(true, 0x141827, 0x262c43, 0x343b55, 0x4a5372, 0xe6eaf5, 0x939cb8, 0x7aa2ff);
+                theme = palette(true, 0x141827, 0x262c43, 0x343b55, 0x4a5372, 0xe6eaf5, 0x939cb8, 0x7aa2ff);
+                break;
             case 8:
-                return palette(false, 0xf3effa, 0xfdfbff, 0xdcd0f0, 0xc6b4e8, 0x2f2540, 0x7a6e90, 0x8a63d2);
+                theme = palette(false, 0xf3effa, 0xfdfbff, 0xdcd0f0, 0xc6b4e8, 0x2f2540, 0x7a6e90, 0x8a63d2);
+                break;
             case 9:
-                return palette(true, 0x21222c, 0x343746, 0x44475a, 0x6272a4, 0xf8f8f2, 0x8b96c4, 0xff79c6);
+                theme = palette(true, 0x21222c, 0x343746, 0x44475a, 0x6272a4, 0xf8f8f2, 0x8b96c4, 0xff79c6);
+                break;
             default:
-                return sweet(systemDark);
+                theme = sweet(systemDark);
+                break;
         }
+        return withUserOverrides(c, theme);
     }
 
     private static Theme sweet(boolean dark) {

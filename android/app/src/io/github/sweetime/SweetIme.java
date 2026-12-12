@@ -7,6 +7,7 @@ import android.inputmethodservice.InputMethodService;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.BackgroundColorSpan;
@@ -107,6 +108,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     /** A number, phone, or date field: the keyboard can open on the number pad. */
     private boolean fieldNumeric;
     private boolean composing;
+    /** Nearly-flicked kana per typed flick-key kana (gentle correction). */
+    private final java.util.ArrayList<String> flickAltEntries = new java.util.ArrayList<>();
+    private PowerManager.OnThermalStatusChangedListener thermalListener;
+    private PowerManager powerManager;
     private int selectedCandidate = -1;
     private int composingLength;
     /** When Space last typed a space (for the double-space period). */
@@ -127,6 +132,40 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         refineThread.start();
         refiner = new Handler(refineThread.getLooper());
         loadEngine();
+        registerThermalGate();
+    }
+
+    /**
+     * Adaptive AI: when Android reports moderate-or-worse thermal status,
+     * the engine skips neural refinement (dictionary candidates only), so
+     * inference never adds heat on top of a hot device. Registration is
+     * best-effort: any failure leaves refinement ungated.
+     */
+    private void registerThermalGate() {
+        try {
+            powerManager = (PowerManager) getSystemService(POWER_SERVICE);
+            if (powerManager == null) return;
+            thermalListener = status -> Native.setThermalThrottled(
+                    status >= PowerManager.THERMAL_STATUS_MODERATE);
+            powerManager.addThermalStatusListener(thermalListener);
+            Native.setThermalThrottled(powerManager.getCurrentThermalStatus()
+                    >= PowerManager.THERMAL_STATUS_MODERATE);
+        } catch (RuntimeException | LinkageError ignored) {
+            thermalListener = null;
+            powerManager = null;
+        }
+    }
+
+    private void unregisterThermalGate() {
+        try {
+            if (powerManager != null && thermalListener != null) {
+                powerManager.removeThermalStatusListener(thermalListener);
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Best-effort cleanup only.
+        }
+        thermalListener = null;
+        powerManager = null;
     }
 
     private Theme currentTheme() {
@@ -253,6 +292,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     @Override
     public void onDestroy() {
+        unregisterThermalGate();
         main.removeCallbacksAndMessages(null);
         cancelLive();
         cancelCloud();
@@ -459,6 +499,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(board, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        applyOneHand(board);
         // Keep the keys above the navigation bar (edge to edge since Android 15).
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(0, 0, 0, bottomInset(insets));
@@ -559,6 +600,24 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         hwCandidateRoot.panelRect(floatingRect);
         floatingRect.offset(view[0] - window[0], view[1] - window[1]);
         outInsets.touchableRegion.set(floatingRect);
+    }
+
+    /**
+     * One-handed mode: shrink the keyboard board to 78% width and dock it
+     * left or right (Prefs.ONE_HAND 1/2). Applied after layout measures the
+     * full width; off (0) leaves the board untouched.
+     */
+    private void applyOneHand(View board) {
+        int mode = Prefs.number(this, Prefs.ONE_HAND, 0);
+        if (mode == 0) return;
+        board.post(() -> {
+            int width = board.getWidth();
+            if (width == 0 || !(board.getLayoutParams() instanceof LinearLayout.LayoutParams)) return;
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) board.getLayoutParams();
+            lp.width = (int) (width * 0.78f);
+            lp.gravity = mode == 1 ? Gravity.LEFT : Gravity.RIGHT;
+            board.setLayoutParams(lp);
+        });
     }
 
     private void setInputLayout() {
@@ -783,9 +842,11 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         privateField = fieldPassword || (imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0;
         fieldInputType = inputType;
         feedbackField = !privateField && feedbackField(inputType);
+        flickAltEntries.clear();
         if (ctx != 0) {
             Native.setPrivate(ctx, privateField);
             Native.setFeedbackField(ctx, feedbackField, fieldInputType);
+            Native.setFlickCorrection(ctx, Prefs.flag(this, Prefs.FLICK_CORRECTION, true));
         }
         boolean priv = effectivePrivate();
         if (clipboardPanel != null) clipboardPanel.setInputActive(false, priv);
@@ -1256,7 +1317,28 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     @Override
+    public void onFlickAlternatives(String alternatives) {
+        if (!composing) flickAltEntries.clear();
+        flickAltEntries.add(alternatives == null ? "" : alternatives);
+        pushFlickAlts();
+    }
+
+    private void pushFlickAlts() {
+        if (ctx != 0) Native.setFlickAlts(ctx, String.join(";", flickAltEntries));
+    }
+
+    private void popFlickAlt() {
+        if (!composing) {
+            flickAltEntries.clear();
+        } else if (!flickAltEntries.isEmpty()) {
+            flickAltEntries.remove(flickAltEntries.size() - 1);
+        }
+        pushFlickAlts();
+    }
+
+    @Override
     public void onKey(int code) {
+        if (code == Native.KEY_BACKSPACE) popFlickAlt();
         if (code != Native.KEY_SPACE) cancelCloud();
         finishEnter(pendingEnter, null);
         // Right after committing a reading with letters left in it (とーkん):

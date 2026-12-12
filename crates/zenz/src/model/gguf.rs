@@ -651,7 +651,14 @@ impl Model {
             }
         };
         let tokens = tokens.ok_or_else(|| invalid("gguf missing tokenizer.ggml.tokens"))?;
-        let merges = merges.ok_or_else(|| invalid("gguf missing tokenizer.ggml.merges"))?;
+        // Unigram (SentencePiece) GGUFs such as Nazuna carry no BPE merges.
+        // The forward pass does not need them (callers tokenize themselves);
+        // GPT-2 zenz models still require merges for their BPE tokenizer.
+        let merges = match merges {
+            Some(m) => m,
+            None if arch_kind == Arch::Llama => Vec::new(),
+            None => return Err(invalid("gguf missing tokenizer.ggml.merges")),
+        };
         let n_embd = n_embd.ok_or_else(|| invalid("gguf missing embedding_length"))?;
         let n_head = n_head.ok_or_else(|| invalid("gguf missing attention.head_count"))?;
         let n_layer = n_layer.ok_or_else(|| invalid("gguf missing block_count"))?;

@@ -39,6 +39,18 @@ final class Prefs {
     static final String THEME = "theme";
     static final String FONT = "font";
     static final String FONT_FILE_NAME = "font_file_name";
+    /** Gentle flick correction: nearly-flicked kana become extra candidates. */
+    static final String FLICK_CORRECTION = "flick_correction";
+    /** Copied background image file (filesDir/theme-bg*) or "" for none. */
+    static final String BG_IMAGE = "bg_image";
+    /** Background image opacity 0..100 (percent). */
+    static final String BG_ALPHA = "bg_alpha";
+    /** Key fill opacity 0..100 (percent). */
+    static final String KEY_ALPHA = "key_alpha";
+    /** Key corner radius in dp x10; -1 = follow the theme. */
+    static final String KEY_RADIUS_DP10 = "key_radius_dp10";
+    /** One-handed mode: 0 off, 1 left, 2 right. */
+    static final String ONE_HAND = "one_hand";
 
     private Prefs() {}
 
@@ -52,6 +64,18 @@ final class Prefs {
 
     static int number(Context c, String key, int def) {
         return keyboard(c).getInt(key, def);
+    }
+
+    static String text(Context c, String key, String def) {
+        return keyboard(c).getString(key, def);
+    }
+
+    static void putText(Context c, String key, String value) {
+        keyboard(c).edit().putString(key, value).apply();
+    }
+
+    static void putNumber(Context c, String key, int value) {
+        keyboard(c).edit().putInt(key, value).apply();
     }
 
     /** The row height the old three-way choice gave (Gboard-sized by default). */

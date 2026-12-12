@@ -185,6 +185,13 @@ sh scripts/check-apk.sh out/SweetIME-Android.apk arm64-v8a  # 構造検査
 
 Android SDK の aapt2 / zipalign と NDK の clang は x86_64 のホストバイナリであり、Termux（aarch64）ではそのまま実行できません。Termux では `pkg install aapt2 zipalign` など Termux 側のツールを使い、`AAPT2_BIN` / `ZIPALIGN_BIN` で指定してください。Rust ライブラリは cargo-ndk が使えない場合、ホスト clang による直接ビルド（実験的パス）にフォールバックしますが、NDK sysroot とは異なるため**動作は未検証**です。確実なビルドは Linux x86_64 または GitHub Actions で行ってください（実機検証の有無は Phase 報告に明記します）。
 
+### フォークでの追加機能（Phase 1.5〜）
+
+- **フリック誤入力の穏やかな補正**（設定「フリック誤入力の候補」、既定オン）: はじく方向を間違えたかなを、変換候補の後ろに追加します。元の入力とその候補は置き換えられず、確信が低い場合は何もしません。ローマ字入力の既存補正（`crates/engine/src/typo.rs`）とは別系統です。
+- **熱に応じたAI変換の制御**: 端末の熱状態が上がると、神経回路網による再評価を自動で止め、辞書変換のみで入力を続けます（遅延・発熱を抑えるため）。
+- **外観のカスタマイズ**（設定「テーマとフォント」）: 背景画像の選択と濃さ、キーの透明度と角丸、片手モード（オフ／左寄せ／右寄せ、設定「キーボード」）。
+- **Nazuna プロトタイプ**（`crates/nazuna`）: 双方向文脈リランカー Nazuna xsmall を、既存の Rust 推論基盤で採点する実験実装。Android 経路への本組み込みは、実機レイテンシ計測（[docs/PERFORMANCE.md](docs/PERFORMANCE.md)）を踏まえて今後判断します。モデル比較は [docs/AI-MODELS.md](docs/AI-MODELS.md)、ライセンス一覧は [docs/LICENSES.md](docs/LICENSES.md) を参照してください。
+
 ### GitHub Actions
 
 `.github/workflows/android-build.yml` が `push` / `pull_request` / `workflow_dispatch` で以下を行います: Rust の check とテスト、辞書生成、arm64-v8a APK ビルド、APK 構造検査、SHA-256 の記録と成果物（Actions Artifacts）アップロード（保持30日）、x86_64 エミュレータでのスモークテスト。ビルドは Alpha Feedback を有効化しないため（環境変数を設定しない）、アップロード機能はコンパイルされません。外部通信機能の監査は [docs/PHASE1-OFFLINE-AUDIT.md](docs/PHASE1-OFFLINE-AUDIT.md) を参照してください。
