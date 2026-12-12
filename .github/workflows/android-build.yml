@@ -2,7 +2,7 @@ name: Android APK build (fork)
 
 on:
   push:
-    branches: [main, 'phase1/**', 'feat/**']
+    branches: [main, 'phase1/**', 'feat/**', 'fix/**']
     paths:
       - 'android/**'
       - 'crates/**'
