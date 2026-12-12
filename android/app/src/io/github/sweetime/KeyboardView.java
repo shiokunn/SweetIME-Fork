@@ -614,6 +614,8 @@ final class KeyboardView extends View {
                                 k.rect.bottom + density, r, r, keyPaint);
                     }
                     keyPaint.setColor(color);
+                    // setColor resets the alpha; re-apply the user's key opacity.
+                    keyPaint.setAlpha(theme.keyAlpha);
                     canvas.drawRoundRect(k.rect, r, r, keyPaint);
                 }
                 if (k.hint != null) {
