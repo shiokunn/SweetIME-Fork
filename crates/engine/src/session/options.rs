@@ -193,6 +193,10 @@ pub struct Options {
     pub show_typed_input: bool,
     /// Rerank conversions with the neural model when it is installed.
     pub neural: bool,
+    /// Also rerank with Nazuna (bidirectional context reranker) when its
+    /// model files are installed. Android frontend only for now; the
+    /// dictionary conversion works without it.
+    pub nazuna: bool,
     /// Learn from chosen candidates and prefer them later.
     pub learning: bool,
     /// Do not use learned words or the user dictionary, and store nothing
@@ -279,6 +283,7 @@ impl Default for Options {
             google_cloud: false,
             show_typed_input: false,
             neural: true,
+            nazuna: false,
             learning: true,
             private_mode: false,
             mode_indicator: true,
@@ -356,6 +361,7 @@ impl Options {
                 "google_cloud" => o.google_cloud = on,
                 "show_typed_input" => o.show_typed_input = on,
                 "neural" => o.neural = on,
+                "nazuna" => o.nazuna = on,
                 "learning" => o.learning = on,
                 "private_mode" => o.private_mode = on,
                 "mode_indicator" => o.mode_indicator = on,
@@ -462,6 +468,7 @@ impl Options {
              google_cloud = {}
              show_typed_input = {}
              neural = {}
+             nazuna = {}
              learning = {}
              private_mode = {}
              mode_indicator = {}
@@ -506,6 +513,7 @@ impl Options {
             b(self.google_cloud),
             b(self.show_typed_input),
             b(self.neural),
+            b(self.nazuna),
             b(self.learning),
             b(self.private_mode),
             b(self.mode_indicator),
@@ -571,6 +579,7 @@ mod tests {
             google_cloud: true,
             show_typed_input: true,
             neural: false,
+            nazuna: true,
             learning: true,
             private_mode: false,
             mode_indicator: false,

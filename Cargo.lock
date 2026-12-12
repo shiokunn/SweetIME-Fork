@@ -3952,6 +3952,7 @@ version = "2.1.0"
 dependencies = [
  "jni 0.21.1",
  "sweet-engine",
+ "sweet-nazuna",
  "sweet-zenz",
 ]
 
@@ -4069,6 +4070,7 @@ name = "sweet-nazuna"
 version = "2.1.0"
 dependencies = [
  "serde_json",
+ "sweet-engine",
  "sweet-zenz",
 ]
 

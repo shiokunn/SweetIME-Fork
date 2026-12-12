@@ -23,7 +23,7 @@
 
 1. **既存 zenz 経路はそのまま維持**する（辞書＋zenz は Phase 1 から安定動作。AI が使えなくても辞書だけで入力可能）。
 2. **Nazuna はプロトタイプとして実装済み**（`crates/nazuna`）: Unigram tokenizer（HF `tokenizer.json` の Viterbi 分割）を新規に実装し、sweet-zenz の Llama forward を再利用して候補採点を行う。実モデルで「橋/箸」の文脈判別が動作することをテストで確認し（CI でも実行）、Dimensity 8350 上でレイテンシを実測した。
-3. **本組み込みは未実施**: Android 経路への統合（モデル常駐・スレッド・Adaptive 制御・モデル管理UI）は、レイテンシ実測（P50 67ms @K=4）を踏まえて「低確信度時のみ・K≤8・確定時タイムアウト厳守」で設計する必要がある。統合時は Nazuna を `Reranker` の後段として追加し、失敗時は既存順序を保持する。
+3. **本組み込み済み**（`feat/nazuna-integration`）: Android 経路の `CompositeReranker` が zenz の後段で Nazuna を起動する。条件は「候補間マージン小（コスト差 <3000）または内部判定と辞書順位の不一致」の低確信度時のみ、K≤8、300ms 締切＋協調キャンセル、スコアマージン 1.0 nat 以上のときだけ上書きし、失敗時は既存順序を保持する。モデル管理UI（ダウンロード/削除/ON切替）も設定画面に追加した。実機計測は `docs/PERFORMANCE.md` 参照。なお **zenz モデル未導入では Nazuna の推論が起動しない**ことを実機で観察した（zenz 導入後に動作確認）。現行構成では zenz モデルの導入が実用上の前提となる。
 4. モデルは APK に同梱しない。Nazuna は Apache-2.0 のため同梱も可能だが、サイズ（20–85MB）と「ユーザーが選ぶ」設計の一貫性から、zenz と同様にダウンロード方式を推奨する。CC BY-SA モデル（zenz/sweet-zenz）は引き続き非同梱を維持する。
 
 ## tokenizer 互換性について

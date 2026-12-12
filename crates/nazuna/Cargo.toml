@@ -6,5 +6,6 @@ license.workspace = true
 description = "Prototype Nazuna (bidirectional context reranker) scoring over the sweet-zenz Llama forward pass"
 
 [dependencies]
+sweet-engine = { path = "../engine" }
 sweet-zenz = { path = "../zenz" }
 serde_json = "1"

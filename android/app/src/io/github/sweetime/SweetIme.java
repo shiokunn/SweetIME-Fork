@@ -209,7 +209,11 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         @Override
         public void run() {
             if (!started.compareAndSet(false, true)) return;
+            long t0 = System.nanoTime();
             String surface = Native.refine(reading, left);
+            long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
+            // Performance log for on-device A/B measurement (logcat -s SweetIME).
+            Log.i(TAG, "refine elapsedMs=" + elapsedMs + " surface=" + (surface != null));
             main.post(() -> onRefined(this, surface));
         }
     }
