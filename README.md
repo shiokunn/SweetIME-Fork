@@ -159,3 +159,32 @@ IBus は再ビルド後に再ログインし、入力ソースに追加します
 - **設定アプリのアイコン**: [Lucide](https://lucide.dev)（ISC、[lucide.txt](assets/licenses/lucide.txt)）
 - **Wayland プロトコル（Linux）**: [wayland-protocols.txt](assets/licenses/wayland-protocols.txt)
 - **AI モデル（任意・非同梱）**: `zenz`（Miwa Keita 氏）・`sweet-zenz`（[モデルカード](https://huggingface.co/haruuuuu-1256/sweet-zenz-v1.2-small-gguf)）、CC BY-SA 4.0
+
+---
+
+## SweetIME Fork（Android フォーク）での開発・ビルド
+
+このリポジトリは上流 Sweet IME の Android フォークです。変換エンジンとUIは上流を維持し、フォーク側の変更は `main` への独自コミットとして積み上げます（上流追跡用リモートは `upstream`、自フォーク用リモートは `origin`）。
+
+### Linux（x86_64）での APK ビルド
+
+必要なもの: JDK 17、Android SDK（`platforms;android-36` / `build-tools;36.0.0` / NDK `27.2.12479018`）、Rust（Android ターゲット）、`cargo-ndk` 4.1.2。
+
+```sh
+sh scripts/setup-android-build.sh        # SDK/NDK と Rust ターゲット、cargo-ndk の導入
+sh scripts/build-dictionary.sh data/system.dict   # Mozc + SudachiDict から辞書を生成
+sh android/build.sh --dictionary data/system.dict # out/SweetIME-Android.apk を生成
+sh scripts/check-apk.sh out/SweetIME-Android.apk arm64-v8a  # 構造検査
+```
+
+- Mozc ソースは `third_party/mozc-data/src/data/dictionary_oss` に置くこと（版は `.github/workflows/windows.yml` の `MOZC_REF` に合わせる）。SudachiDict はスクリプトが版固定で取得します。
+- 環境変数: `ANDROID_HOME` / `ANDROID_NDK_HOME` / `ANDROID_API` (29) / `ANDROID_PLATFORM` (36) / `BUILD_TOOLS` (36.0.0) / `SWEET_ABIS`（既定 `arm64-v8a`）。
+- 署名: `SWEET_ANDROID_KEYSTORE` と `SWEET_ANDROID_KEYSTORE_PASS` を設定しない場合はデバッグ鍵で署名されます。`--no-sign` で未署名APKを出力できます。
+
+### Termux での注意
+
+Android SDK の aapt2 / zipalign と NDK の clang は x86_64 のホストバイナリであり、Termux（aarch64）ではそのまま実行できません。Termux では `pkg install aapt2 zipalign` など Termux 側のツールを使い、`AAPT2_BIN` / `ZIPALIGN_BIN` で指定してください。Rust ライブラリは cargo-ndk が使えない場合、ホスト clang による直接ビルド（実験的パス）にフォールバックしますが、NDK sysroot とは異なるため**動作は未検証**です。確実なビルドは Linux x86_64 または GitHub Actions で行ってください（実機検証の有無は Phase 報告に明記します）。
+
+### GitHub Actions
+
+`.github/workflows/android-build.yml` が `push` / `pull_request` / `workflow_dispatch` で以下を行います: Rust の check とテスト、辞書生成、arm64-v8a APK ビルド、APK 構造検査、SHA-256 の記録と成果物（Actions Artifacts）アップロード（保持30日）、x86_64 エミュレータでのスモークテスト。ビルドは Alpha Feedback を有効化しないため（環境変数を設定しない）、アップロード機能はコンパイルされません。外部通信機能の監査は [docs/PHASE1-OFFLINE-AUDIT.md](docs/PHASE1-OFFLINE-AUDIT.md) を参照してください。
