@@ -572,7 +572,8 @@ final class KeyboardView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         // Only our own area: the key preview draws outside it, unclipped.
-        if (theme.backgroundBitmap != null && getWidth() > 0 && getHeight() > 0) {
+        if (theme.backgroundBitmap != null && !theme.backgroundDrawnByHost
+                && getWidth() > 0 && getHeight() > 0) {
             // Center-crop the user's image, then blend the theme color over
             // the remainder so labels stay readable at any image opacity.
             android.graphics.Bitmap bmp = theme.backgroundBitmap;
@@ -589,9 +590,18 @@ final class KeyboardView extends View {
             keyPaint.setAlpha(255 - theme.backgroundAlpha);
             canvas.drawRect(0, 0, getWidth(), getHeight(), keyPaint);
             keyPaint.setAlpha(255);
-        } else {
+        } else if (theme.backgroundBitmap == null) {
             keyPaint.setColor(theme.background);
             canvas.drawRect(0, 0, getWidth(), getHeight(), keyPaint);
+        }
+        // When a background photo shows through the keys, give labels a
+        // contrasting shadow so they stay readable over busy image areas.
+        if (theme.backgroundBitmap != null) {
+            int shadow = android.graphics.Color.luminance(theme.text) > 0.5
+                    ? 0x99000000 : 0x99FFFFFF;
+            textPaint.setShadowLayer(6 * density, 0, 2 * density, shadow);
+        } else {
+            textPaint.setShadowLayer(0, 0, 0, 0);
         }
         float radius = (theme.radiusOverride >= 0 ? theme.radiusOverride : theme.radius) * density;
         keyPaint.setAlpha(theme.keyAlpha);
