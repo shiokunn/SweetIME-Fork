@@ -468,6 +468,7 @@ impl Options {
              google_cloud = {}
              show_typed_input = {}
              neural = {}
+             nazuna = {}
              learning = {}
              private_mode = {}
              mode_indicator = {}
@@ -512,6 +513,7 @@ impl Options {
             b(self.google_cloud),
             b(self.show_typed_input),
             b(self.neural),
+            b(self.nazuna),
             b(self.learning),
             b(self.private_mode),
             b(self.mode_indicator),
