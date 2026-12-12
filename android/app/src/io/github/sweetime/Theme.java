@@ -60,6 +60,9 @@ final class Theme {
     Bitmap backgroundBitmap;
     /** Background image opacity 0..255; the theme color fills the rest. */
     int backgroundAlpha = 255;
+    /** True when SweetIme's host view draws the background (full window),
+     * so KeyboardView must not draw it again. */
+    boolean backgroundDrawnByHost;
 
     private static Bitmap cachedBgBitmap;
     private static String cachedBgKey;
@@ -101,8 +104,13 @@ final class Theme {
         int radius10 = Prefs.number(c, Prefs.KEY_RADIUS_DP10, -1);
         t.radiusOverride = radius10 >= 0 ? radius10 / 10f : -1;
         t.backgroundBitmap = loadBackground(c);
-        int bgPct = Math.max(0, Math.min(100, Prefs.number(c, Prefs.BG_ALPHA, 85)));
+        int bgPct = Math.max(0, Math.min(100, Prefs.number(c, Prefs.BG_ALPHA, 60)));
         t.backgroundAlpha = bgPct * 255 / 100;
+        if (t.backgroundBitmap != null) {
+            // Contrast floor: translucent keys over a busy photo need a
+            // minimum fill opacity or labels disappear into the image.
+            t.keyAlpha = Math.max(t.keyAlpha, 110);
+        }
         return t;
     }
 

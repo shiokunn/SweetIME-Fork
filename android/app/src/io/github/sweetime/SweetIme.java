@@ -52,6 +52,43 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private long ctx;
     private Theme theme;
     private LinearLayout inputRoot;
+    /** Full-window background photo layer (behind the root layout). */
+    private View bgView;
+
+    /** Draws the user's background image across the whole IME window
+     * (toolbar included), blended over the theme color. Reads the current
+     * theme on every draw so settings changes apply without recreating
+     * the input view. */
+    private final class BgView extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(
+                android.graphics.Paint.FILTER_BITMAP_FLAG);
+
+        BgView() {
+            super(SweetIme.this);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            Theme t = theme;
+            if (t == null) return;
+            paint.setColor(t.background);
+            paint.setAlpha(255);
+            canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
+            if (t.backgroundBitmap != null && getWidth() > 0 && getHeight() > 0) {
+                android.graphics.Bitmap bmp = t.backgroundBitmap;
+                float scale = Math.max(getWidth() / (float) bmp.getWidth(),
+                        getHeight() / (float) bmp.getHeight());
+                float dw = bmp.getWidth() * scale;
+                float dh = bmp.getHeight() * scale;
+                paint.setAlpha(t.backgroundAlpha);
+                canvas.drawBitmap(bmp, null,
+                        new android.graphics.RectF((getWidth() - dw) / 2, (getHeight() - dh) / 2,
+                                (getWidth() + dw) / 2, (getHeight() + dh) / 2),
+                        paint);
+                paint.setAlpha(255);
+            }
+        }
+    }
     /** The candidate bar and its buttons, above the keys. */
     private View toolbarRow;
     private KeyboardView keyboard;
@@ -391,7 +428,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         LinearLayout root = new LinearLayout(this);
         inputRoot = root;
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(theme.background);
+        root.setBackgroundColor(theme.backgroundBitmap != null ? 0 : theme.background);
         // The key preview draws over the candidate bar.
         root.setClipChildren(false);
 
@@ -511,6 +548,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         });
         FrameLayout host = new FrameLayout(this);
         host.setClipChildren(false);
+        bgView = new BgView();
+        theme.backgroundDrawnByHost = true;
+        host.addView(bgView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         host.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         host.addView(createHardwareCandidates(), new FrameLayout.LayoutParams(
@@ -741,8 +782,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private void refreshTheme() {
         Theme t = Theme.of(this);
         theme = t;
+        t.backgroundDrawnByHost = bgView != null;
+        if (bgView != null) bgView.invalidate();
         if (inputRoot != null) {
-            inputRoot.setBackgroundColor(t.background);
+            inputRoot.setBackgroundColor(t.backgroundBitmap != null ? 0 : t.background);
             panelTitle.setTextColor(t.text);
             cloudButton.invalidate();
             undoButton.invalidate();
