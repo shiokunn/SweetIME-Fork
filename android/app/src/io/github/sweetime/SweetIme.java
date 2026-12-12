@@ -110,7 +110,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private boolean composing;
     /** Nearly-flicked kana per typed flick-key kana (gentle correction). */
     private final java.util.ArrayList<String> flickAltEntries = new java.util.ArrayList<>();
-    private PowerManager.OnThermalStatusListener thermalListener;
+    private PowerManager.OnThermalStatusChangedListener thermalListener;
     private PowerManager powerManager;
     private int selectedCandidate = -1;
     private int composingLength;
@@ -1317,7 +1317,6 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     @Override
-    @Override
     public void onFlickAlternatives(String alternatives) {
         if (!composing) flickAltEntries.clear();
         flickAltEntries.add(alternatives == null ? "" : alternatives);
@@ -1337,6 +1336,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         pushFlickAlts();
     }
 
+    @Override
     public void onKey(int code) {
         if (code == Native.KEY_BACKSPACE) popFlickAlt();
         if (code != Native.KEY_SPACE) cancelCloud();
