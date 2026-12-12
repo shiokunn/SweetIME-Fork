@@ -213,7 +213,7 @@ public final class BgCropActivity extends Activity {
                     if (e.getPointerCount() == 2) {
                         float dx = e.getX(0) - e.getX(1);
                         float dy = e.getY(0) - e.getY(1);
-                        pinchStartDist = Math.hypot(dx, dy);
+                        pinchStartDist = (float) Math.hypot(dx, dy);
                         pinchStartScale = scale;
                         float mx = (e.getX(0) + e.getX(1)) / 2f;
                         float my = (e.getY(0) + e.getY(1)) / 2f;
@@ -226,7 +226,7 @@ public final class BgCropActivity extends Activity {
                     if (e.getPointerCount() == 2 && pinchStartDist > 0) {
                         float dx = e.getX(0) - e.getX(1);
                         float dy = e.getY(0) - e.getY(1);
-                        float dist = Math.hypot(dx, dy);
+                        float dist = (float) Math.hypot(dx, dy);
                         float mx = (e.getX(0) + e.getX(1)) / 2f;
                         float my = (e.getY(0) + e.getY(1)) / 2f;
                         float cover = coverScale();
