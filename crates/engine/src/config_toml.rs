@@ -239,6 +239,7 @@ pub fn options_to_table(o: &Options) -> Table {
         Value::Boolean(o.show_typed_input),
     );
     t.insert("neural".into(), Value::Boolean(o.neural));
+    t.insert("nazuna".into(), Value::Boolean(o.nazuna));
     t.insert("learning".into(), Value::Boolean(o.learning));
     t.insert("private_mode".into(), Value::Boolean(o.private_mode));
     t.insert("mode_indicator".into(), Value::Boolean(o.mode_indicator));
@@ -325,6 +326,11 @@ pub fn options_from_table(t: &Table) -> Options {
             "neural" => {
                 if let Some(b) = parse_bool(v) {
                     o.neural = b;
+                }
+            }
+            "nazuna" => {
+                if let Some(b) = parse_bool(v) {
+                    o.nazuna = b;
                 }
             }
             "learning" => {
@@ -1153,6 +1159,7 @@ mod tests {
             google_cloud: true,
             show_typed_input: true,
             neural: false,
+            nazuna: true,
             learning: true,
             private_mode: true,
             mode_indicator: false,

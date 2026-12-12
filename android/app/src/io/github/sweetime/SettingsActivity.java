@@ -1362,6 +1362,17 @@ public final class SettingsActivity extends Activity {
     private Button aiRemove;
     private int aiModel;
     private volatile boolean downloading;
+    private TextView nazunaStatus;
+    private Button nazunaDownload;
+    private Button nazunaRemove;
+    private volatile boolean nazunaDownloading;
+
+    // Nazuna xsmall (KazumaNaka/nazuna, Apache-2.0), pinned revision.
+    private static final String NAZUNA_REV = "100e7793daa434b1fbdf30976888c9db73c15d80";
+    private static final String NAZUNA_GGUF_SHA256 =
+            "0293eaca4ee997496363590c864ec3561d55bff75de8c725f5c34e186c5caa64";
+    private static final String NAZUNA_TOKENIZER_SHA256 =
+            "d7276e17861643960bef14480519dfb48bdcb91c6195ca6c6393c7af4cd99228";
 
     private File zenzFile() {
         return new File(new File(getFilesDir(), "sweet-ime"), "zenz.swz");
@@ -1422,6 +1433,105 @@ public final class SettingsActivity extends Activity {
                 + "ダウンロードして、この端末の中で変換します。モデルはアプリに含まれていません。"
                 + "変換が正確になる代わりに、電池と処理時間を使います。", 13, theme.subText));
         updateAi(null);
+
+        LinearLayout nazuna = card("Nazuna（文脈再評価）");
+        nazuna.addView(toggle("Nazuna再評価を使う",
+                "候補が僅差のときだけ、文脈（左）で候補を選び直します。zenz と併用できます。",
+                engine.get("nazuna"), on -> saveEngine("nazuna", on)));
+        nazunaStatus = text("", 16, theme.text);
+        nazunaStatus.setPadding(0, dp(4), 0, dp(8));
+        nazuna.addView(nazunaStatus);
+        nazunaDownload = button("Nazuna xsmall をダウンロード（34 MB）");
+        nazunaDownload.setOnClickListener(v -> startNazunaDownload());
+        nazuna.addView(nazunaDownload);
+        nazunaRemove = tonalButton("Nazuna モデルを削除");
+        nazunaRemove.setOnClickListener(v -> {
+            nazunaFile().delete();
+            nazunaTokenizerFile().delete();
+            updateNazunaAi(null);
+            Toast.makeText(this, "Nazuna モデルを削除しました。キーボードを次に表示したときから反映されます。", Toast.LENGTH_SHORT).show();
+        });
+        nazuna.addView(nazunaRemove);
+        nazuna.addView(text("Nazuna xsmall（作者: Kazuma Naka、ライセンス: Apache-2.0）。"
+                + "zenz と違い文章を生成せず、辞書の候補を文脈で並べ替えるだけの小型モデルです。"
+                + "モデルはアプリに含まれていません。", 13, theme.subText));
+        updateNazunaAi(null);
+    }
+
+    private File nazunaFile() {
+        return new File(new File(getFilesDir(), "sweet-ime"), "nazuna.gguf");
+    }
+
+    private File nazunaTokenizerFile() {
+        return new File(new File(getFilesDir(), "sweet-ime"), "nazuna-tokenizer.json");
+    }
+
+    private boolean nazunaInstalled() {
+        return nazunaFile().exists() && nazunaTokenizerFile().exists();
+    }
+
+    /** Shows the Nazuna model state, or `progress` while downloading. */
+    private void updateNazunaAi(String progress) {
+        if (nazunaStatus == null) return;
+        if (progress != null) {
+            nazunaStatus.setText(progress);
+        } else if (nazunaInstalled()) {
+            nazunaStatus.setText("✓ Nazuna xsmall をインストール済み · "
+                    + (nazunaFile().length() >> 20) + " MB");
+        } else {
+            nazunaStatus.setText("Nazuna モデルはまだありません。");
+        }
+        nazunaDownload.setEnabled(!nazunaDownloading);
+        nazunaDownload.setAlpha(nazunaDownloading ? 0.5f : 1f);
+        nazunaDownload.setText(nazunaInstalled() ? "Nazuna モデルを入れ替える" : "Nazuna xsmall をダウンロード（34 MB）");
+        nazunaRemove.setVisibility(nazunaInstalled() && !nazunaDownloading ? View.VISIBLE : View.GONE);
+    }
+
+    /** Downloads the pinned Nazuna xsmall GGUF + tokenizer on a background thread. */
+    private void startNazunaDownload() {
+        if (nazunaDownloading) return;
+        nazunaDownloading = true;
+        updateNazunaAi("ダウンロードを準備しています…");
+        new Thread(() -> {
+            String error = null;
+            File dir = new File(getCacheDir(), "nazuna-download");
+            try {
+                if (!dir.exists() && !dir.mkdirs()) throw new IOException("mkdir " + dir);
+                File ggufTmp = new File(dir, "nazuna.gguf");
+                File tokTmp = new File(dir, "nazuna-tokenizer.json");
+                download("https://huggingface.co/KazumaNaka/nazuna/resolve/" + NAZUNA_REV
+                                + "/gguf/nazuna-xsmall-q8_0.gguf",
+                        ggufTmp, "nazuna.gguf", NAZUNA_GGUF_SHA256);
+                download("https://huggingface.co/KazumaNaka/nazuna/resolve/" + NAZUNA_REV
+                                + "/xsmall/tokenizer.json",
+                        tokTmp, "nazuna-tokenizer.json", NAZUNA_TOKENIZER_SHA256);
+                File destDir = nazunaFile().getParentFile();
+                if (!destDir.exists() && !destDir.mkdirs()) throw new IOException("mkdir " + destDir);
+                Files.move(ggufTmp.toPath(), nazunaFile().toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Files.move(tokTmp.toPath(), nazunaTokenizerFile().toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.net.UnknownHostException e) {
+                error = "サーバーに接続できません。インターネット接続を確認してください。";
+            } catch (Exception e) {
+                error = e.getMessage() != null ? e.getMessage() : e.toString();
+            } finally {
+                File[] left = dir.listFiles();
+                if (left != null) {
+                    for (File f : left) f.delete();
+                }
+                dir.delete();
+            }
+            final String failed = error;
+            runOnUiThread(() -> {
+                nazunaDownloading = false;
+                updateNazunaAi(null);
+                updateSummaries();
+                Toast.makeText(this, failed == null
+                        ? "Nazuna の準備ができました。キーボードを次に表示したときから使われます。"
+                        : "ダウンロードできませんでした: " + failed, Toast.LENGTH_LONG).show();
+            });
+        }, "sweet-ime-nazuna-download").start();
     }
 
     /** Shows the installed model, or `progress` while downloading. */

@@ -84,7 +84,7 @@ jobs:
           rev=100e7793daa434b1fbdf30976888c9db73c15d80
           curl -fL -o "$SWEET_NAZUNA_GGUF" "https://huggingface.co/KazumaNaka/nazuna/resolve/$rev/gguf/nazuna-xsmall-q8_0.gguf"
           curl -fL -o "$SWEET_NAZUNA_TOKENIZER" "https://huggingface.co/KazumaNaka/nazuna/resolve/$rev/xsmall/tokenizer.json"
-          cargo test --locked -p sweet-nazuna -- --test-threads=1
+          cargo test --locked -p sweet-nazuna -p sweet-android -- --test-threads=1
 
   build-apk:
     name: Build arm64 APK

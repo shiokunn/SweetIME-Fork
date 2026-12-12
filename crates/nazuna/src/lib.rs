@@ -220,27 +220,47 @@ impl NazunaScorer {
         candidates: &[&str],
         style: Style,
     ) -> Vec<f32> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+        self.score_batch_deadline(left, right, candidates, style, deadline)
+            .unwrap_or_else(|| vec![f32::NEG_INFINITY; candidates.len()])
+    }
+
+    /// Like [`score_batch`](Self::score_batch), but gives up as soon as the
+    /// deadline passes or the engine's cooperative cancellation flag is
+    /// set (checked between candidates; one candidate's forward pass is
+    /// the atomic unit). Returns `None` on timeout/cancel so callers can
+    /// keep the previous ranking untouched.
+    pub fn score_batch_deadline(
+        &self,
+        left: &str,
+        right: &str,
+        candidates: &[&str],
+        style: Style,
+        deadline: std::time::Instant,
+    ) -> Option<Vec<f32>> {
         let prefix = self.prefix_tokens(left, style);
         let mut prefix_cache = self.model.new_cache();
         let logits = self.model.forward(&prefix, &mut prefix_cache, false);
         let has_left = !left.is_empty() || !style.tag().is_empty();
-        candidates
-            .iter()
-            .map(|candidate| {
-                let mut cache = prefix_cache.clone();
-                let mut cur = logits.clone();
-                let mut score = 0.0f32;
-                let mut tail: Vec<u32> = self.tokenizer.encode(candidate, !has_left);
-                if !right.is_empty() {
-                    tail.extend(self.tokenizer.encode(right, false));
-                }
-                for &tok in &tail {
-                    score += log_prob(&cur, tok);
-                    cur = self.model.forward(&[tok], &mut cache, false);
-                }
-                score
-            })
-            .collect()
+        let mut scores = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            if std::time::Instant::now() > deadline || sweet_engine::cancel::is_cancelled() {
+                return None;
+            }
+            let mut cache = prefix_cache.clone();
+            let mut cur = logits.clone();
+            let mut score = 0.0f32;
+            let mut tail: Vec<u32> = self.tokenizer.encode(candidate, !has_left);
+            if !right.is_empty() {
+                tail.extend(self.tokenizer.encode(right, false));
+            }
+            for &tok in &tail {
+                score += log_prob(&cur, tok);
+                cur = self.model.forward(&[tok], &mut cache, false);
+            }
+            scores.push(score);
+        }
+        Some(scores)
     }
 
     /// The candidate with the highest score (first on ties).
@@ -293,6 +313,30 @@ mod tests {
         let tok = tiny_tokenizer();
         let ids = tok.encode("かxお", false);
         assert!(ids.contains(&0), "unknown char becomes <unk>: {ids:?}");
+    }
+
+    /// A deadline in the past must abort scoring (returns None).
+    #[test]
+    fn nazuna_deadline_aborts_scoring() {
+        let (Ok(gguf), Ok(tok)) = (
+            std::env::var("SWEET_NAZUNA_GGUF"),
+            std::env::var("SWEET_NAZUNA_TOKENIZER"),
+        ) else {
+            return;
+        };
+        let scorer = NazunaScorer::load(gguf, tok).unwrap();
+        let past = std::time::Instant::now() - std::time::Duration::from_millis(1);
+        assert!(
+            scorer
+                .score_batch_deadline("文脈", "", &["橋", "箸"], Style::None, past)
+                .is_none()
+        );
+        let future = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        assert!(
+            scorer
+                .score_batch_deadline("文脈", "", &["橋", "箸"], Style::None, future)
+                .is_some()
+        );
     }
 
     /// End-to-end on the real xsmall GGUF when the files are provided:

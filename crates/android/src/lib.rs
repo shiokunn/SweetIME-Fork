@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use sweet_engine::{
-    Converter, Dictionary, KanaForm, Key, ListKind, Session, SpanAttr, alpha_feedback, paths,
+    Conversion, Converter, Dictionary, FastDecision, KanaForm, Key, ListKind, Reranker, Session,
+    SpanAttr, alpha_feedback, paths,
 };
 
 mod ffi;
@@ -77,10 +78,180 @@ pub fn feedback_debug(consent_file: &Path) -> String {
 /// zenz model is installed or removed.
 static CONV: RwLock<Option<Shared>> = RwLock::new(None);
 
+/// Maximum candidates Nazuna scores (latency bound, requirement K<=8).
+const NAZUNA_MAX_K: usize = 8;
+/// Lattice-cost margin below which the top candidates count as
+/// "close" and Nazuna is consulted (cost units, same scale as
+/// `typo::EDIT_PENALTY`).
+const NAZUNA_COST_MARGIN: i32 = 3000;
+/// Nazuna must beat the inner pick by this many nats to override it.
+const NAZUNA_SCORE_MARGIN: f32 = 1.0;
+/// Hard deadline for one Nazuna scoring round (live refinement runs on a
+/// background thread; Enter confirmation waits at most ~500ms in Java).
+const NAZUNA_DEADLINE_MS: u64 = 300;
+
+/// Whether the dictionary/zenz result looks uncertain enough to consult
+/// Nazuna: the inner reranker disagreed with the lattice order, or the
+/// top two lattice candidates are within the cost margin.
+fn needs_nazuna(costs: &[i32], inner_pick: usize) -> bool {
+    if inner_pick != 0 {
+        return true;
+    }
+    costs.len() > 1 && costs[1] - costs[0] < NAZUNA_COST_MARGIN
+}
+
+/// Nazuna's best candidate, but only when it beats the inner pick by the
+/// score margin; otherwise the inner result stands (gentle override).
+fn nazuna_override(scores: &[f32], inner_pick: usize) -> Option<usize> {
+    let best = scores
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(i, _)| i)?;
+    if best != inner_pick
+        && inner_pick < scores.len()
+        && scores[best] - scores[inner_pick] > NAZUNA_SCORE_MARGIN
+    {
+        Some(best)
+    } else {
+        None
+    }
+}
+
+/// Zenz (generation + primary reranking) with Nazuna as a low-confidence
+/// post-check. Either side may be absent; generation always delegates to
+/// zenz. Nazuna only ever overrides the pick when `needs_nazuna` fired,
+/// it scored within the deadline, and it wins by a clear margin.
+struct CompositeReranker {
+    inner: Option<Box<dyn Reranker>>,
+    nazuna: Option<Arc<sweet_nazuna::NazunaScorer>>,
+    deadline_ms: u64,
+}
+
+impl CompositeReranker {
+    fn apply_nazuna(
+        &self,
+        left_context: &str,
+        candidates: &[Conversion],
+        inner_pick: usize,
+    ) -> Option<usize> {
+        let scorer = self.nazuna.as_ref()?;
+        let costs: Vec<i32> = candidates.iter().map(|c| c.cost).collect();
+        if !needs_nazuna(&costs, inner_pick) {
+            return None;
+        }
+        let k = candidates.len().min(NAZUNA_MAX_K);
+        if inner_pick >= k || k == 0 {
+            return None;
+        }
+        let surfaces: Vec<String> = candidates[..k].iter().map(|c| c.surface()).collect();
+        let refs: Vec<&str> = surfaces.iter().map(String::as_str).collect();
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_millis(self.deadline_ms);
+        let scores = scorer.score_batch_deadline(
+            left_context,
+            "",
+            &refs,
+            sweet_nazuna::Style::Standard,
+            deadline,
+        )?;
+        nazuna_override(&scores, inner_pick)
+    }
+}
+
+impl Reranker for CompositeReranker {
+    fn candidates(&self) -> usize {
+        self.inner.as_ref().map_or(5, |r| r.candidates())
+    }
+
+    fn candidates_for(&self, reading: &str, left_context: &str) -> usize {
+        self.inner
+            .as_ref()
+            .map_or_else(|| self.candidates(), |r| r.candidates_for(reading, left_context))
+    }
+
+    fn repeated_homophones(&self) -> bool {
+        self.inner.as_ref().is_some_and(|r| r.repeated_homophones())
+    }
+
+    fn release_memory(&self) {
+        if let Some(inner) = &self.inner {
+            inner.release_memory();
+        }
+    }
+
+    fn choose(
+        &self,
+        reading: &str,
+        left_context: &str,
+        candidates: &[Conversion],
+    ) -> Option<usize> {
+        let inner_pick = self.inner.as_ref().and_then(|r| r.choose(reading, left_context, candidates));
+        self.apply_nazuna(left_context, candidates, inner_pick.unwrap_or(0))
+            .or(inner_pick)
+    }
+
+    fn choose_without_generate(
+        &self,
+        reading: &str,
+        left_context: &str,
+        candidates: &[Conversion],
+    ) -> Option<usize> {
+        let inner_pick = self
+            .inner
+            .as_ref()
+            .and_then(|r| r.choose_without_generate(reading, left_context, candidates));
+        self.apply_nazuna(left_context, candidates, inner_pick.unwrap_or(0))
+            .or(inner_pick)
+    }
+
+    fn generate(&self, reading: &str, left_context: &str, best: &Conversion) -> Option<String> {
+        self.inner.as_ref().and_then(|r| r.generate(reading, left_context, best))
+    }
+
+    fn generate_spelled(
+        &self,
+        reading: &str,
+        left_context: &str,
+        best: &Conversion,
+        spelled_cost: &dyn Fn(&str) -> Option<i32>,
+    ) -> Option<String> {
+        self.inner
+            .as_ref()
+            .and_then(|r| r.generate_spelled(reading, left_context, best, spelled_cost))
+    }
+
+    fn fast_candidates_for(&self, reading: &str, left_context: &str) -> Option<usize> {
+        self.inner
+            .as_ref()
+            .and_then(|r| r.fast_candidates_for(reading, left_context))
+    }
+
+    fn fast_decide(
+        &self,
+        reading: &str,
+        left_context: &str,
+        candidates: &[Conversion],
+        spelled_cost: &dyn Fn(&str) -> Option<i32>,
+    ) -> Option<FastDecision> {
+        let decision = self.inner.as_ref().and_then(|r| {
+            r.fast_decide(reading, left_context, candidates, spelled_cost)
+        })?;
+        match decision {
+            FastDecision::Pick(pick) => match self.apply_nazuna(left_context, candidates, pick) {
+                Some(best) => Some(FastDecision::Pick(best)),
+                None => Some(FastDecision::Pick(pick)),
+            },
+            other => Some(other),
+        }
+    }
+}
+
 struct Shared {
     conv: Arc<Converter>,
-    /// The model file the reranker was loaded from, if any.
+    /// The model files the rerankers were loaded from, if any.
     zenz: Option<PathBuf>,
+    nazuna: Option<PathBuf>,
 }
 
 /// The zenz model to use: installed and turned on in the settings.
@@ -88,18 +259,50 @@ fn wanted_zenz(neural: bool) -> Option<PathBuf> {
     paths::zenz_file().filter(|p| neural && p.is_file())
 }
 
-fn build(dict: &Path, zenz: Option<&Path>) -> Option<Converter> {
+/// The Nazuna model files (GGUF + tokenizer.json) to use: installed and
+/// turned on in the settings.
+fn wanted_nazuna(on: bool) -> Option<(PathBuf, PathBuf)> {
+    if !on {
+        return None;
+    }
+    let dir = paths::data_dir()?;
+    let gguf = dir.join("nazuna.gguf");
+    let tokenizer = dir.join("nazuna-tokenizer.json");
+    (gguf.is_file() && tokenizer.is_file()).then_some((gguf, tokenizer))
+}
+
+fn build(
+    dict: &Path,
+    zenz: Option<&Path>,
+    nazuna: Option<(&Path, &Path)>,
+) -> Option<Converter> {
     let mut conv = paths::with_user_data(Converter::new(Dictionary::open(dict).ok()?));
     // The cache saves quantizing the model each time the process starts.
     let load = |p: &Path| match paths::zenz_cache_dir() {
         Some(cache) => sweet_zenz::Zenz::load_cached(p, cache),
         None => sweet_zenz::Zenz::load(p),
     };
-    if let Some(z) = zenz.and_then(|p| load(p).ok()) {
-        conv = conv.with_reranker(Box::new(sweet_zenz::ZenzReranker::new(z)));
+    let inner: Option<Box<dyn Reranker>> = zenz
+        .and_then(|p| load(p).ok())
+        .map(|z| Box::new(sweet_zenz::ZenzReranker::new(z)) as Box<dyn Reranker>);
+    let scorer: Option<Arc<sweet_nazuna::NazunaScorer>> = nazuna
+        .and_then(|(gguf, tok)| sweet_nazuna::NazunaScorer::load(gguf, tok).ok())
+        .map(Arc::new);
+    let nazuna_active = scorer.is_some();
+    if inner.is_some() || scorer.is_some() {
+        conv = conv.with_reranker(Box::new(CompositeReranker {
+            inner,
+            nazuna: scorer,
+            deadline_ms: NAZUNA_DEADLINE_MS,
+        }));
     }
     let o = paths::load_options();
     conv.apply_options(&o);
+    if nazuna_active {
+        // `neural` gates the zenz switch; a loaded Nazuna counts as neural
+        // reranking being on even when zenz itself is off/absent.
+        conv.configure(true, o.learning && !o.private_mode);
+    }
     Some(conv)
 }
 
@@ -136,24 +339,35 @@ fn refresh_converter_with_options() -> Option<sweet_engine::Options> {
     paths::apply_romaji_table();
     let o = paths::load_options();
     let zenz = wanted_zenz(o.neural);
+    let nazuna = wanted_nazuna(o.nazuna);
+    let nazuna_key = nazuna.as_ref().map(|(g, _)| g.clone());
     {
         let slot = CONV.read().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = slot.as_ref()
             && s.zenz == zenz
+            && s.nazuna == nazuna_key
         {
             s.conv.apply_options(&o);
+            if s.nazuna.is_some() {
+                s.conv.configure(true, o.learning && !o.private_mode);
+            }
             return Some(o);
         }
     }
     // Build outside CONV.write() so heavy model loading does not block readers.
     // A model that fails to load leaves the dictionary-only converter.
-    let conv = build(dict, zenz.as_deref());
+    let conv = build(
+        dict,
+        zenz.as_deref(),
+        nazuna.as_ref().map(|(g, t)| (g.as_path(), t.as_path())),
+    );
     let loaded = conv.as_ref().is_some_and(|c| c.reranker_loaded());
     if let Some(conv) = conv {
         let mut slot = CONV.write().unwrap_or_else(|e| e.into_inner());
         *slot = Some(Shared {
             conv: Arc::new(conv),
             zenz: zenz.filter(|_| loaded),
+            nazuna: nazuna_key.filter(|_| loaded),
         });
     }
     Some(o)
@@ -1196,6 +1410,99 @@ mod tests {
         assert!(ctx.commit_refined_live(&preview, &left, "公演").is_none());
         let snapshot = ctx.commit_refined_live(&reading, &left, "公演").unwrap();
         assert_eq!(snapshot.split(FIELD).next(), Some("公演"));
+    }
+
+    #[test]
+    fn nazuna_trigger_and_override_logic() {
+        // Close top-2 costs trigger; a clear lattice winner does not.
+        assert!(needs_nazuna(&[1000, 1500], 0));
+        assert!(!needs_nazuna(&[1000, 9000], 0));
+        // Inner disagreement always triggers.
+        assert!(needs_nazuna(&[1000, 9000, 9500], 2));
+        assert!(!needs_nazuna(&[1000], 0));
+        // Override only on a clear Nazuna win over the inner pick.
+        assert_eq!(nazuna_override(&[-5.0, -1.0, -9.0], 0), Some(1));
+        assert_eq!(nazuna_override(&[-1.2, -1.0, -9.0], 0), None);
+        assert_eq!(nazuna_override(&[-1.0, -5.0], 0), None);
+        assert_eq!(nazuna_override(&[-5.0, -1.0], 1), None);
+    }
+
+    struct StubPick(usize);
+
+    impl Reranker for StubPick {
+        fn choose(
+            &self,
+            _reading: &str,
+            _left_context: &str,
+            _candidates: &[Conversion],
+        ) -> Option<usize> {
+            Some(self.0)
+        }
+    }
+
+    fn fabricated(surface: &str, cost: i32) -> Conversion {
+        Conversion {
+            segments: vec![sweet_engine::Segment {
+                reading: "はし".to_string(),
+                surface: surface.to_string(),
+                words: vec![sweet_engine::Word {
+                    reading: "はし".to_string(),
+                    surface: surface.to_string(),
+                    lid: 0,
+                    rid: 0,
+                    cost,
+                    learned: false,
+                    user: false,
+                }],
+            }],
+            cost,
+        }
+    }
+
+    /// End-to-end: Nazuna as post-check over a stub inner reranker.
+    /// Runs only when the real model files are provided (CI downloads them).
+    #[test]
+    fn nazuna_postcheck_overrides_on_low_confidence() {
+        let (Ok(gguf), Ok(tok)) = (
+            std::env::var("SWEET_NAZUNA_GGUF"),
+            std::env::var("SWEET_NAZUNA_TOKENIZER"),
+        ) else {
+            return;
+        };
+        let scorer = Arc::new(sweet_nazuna::NazunaScorer::load(gguf, tok).unwrap());
+        let composite = CompositeReranker {
+            inner: Some(Box::new(StubPick(0))),
+            nazuna: Some(scorer),
+            // Debug builds are far slower than release; widen the deadline
+            // so this test exercises the pick logic, not the timeout.
+            deadline_ms: 60_000,
+        };
+        let candidates = vec![
+            fabricated("橋", 1000),
+            fabricated("箸", 1500),
+            fabricated("端", 5000),
+        ];
+        // Dining context + close top-2 costs: low confidence -> Nazuna wins.
+        assert_eq!(
+            composite.choose("はし", "お腹が空いたので、ご飯を食べるために必要なのは", &candidates),
+            Some(1)
+        );
+        // River context: Nazuna agrees with the lattice top (no override).
+        assert_eq!(
+            composite.choose("はし", "向こう岸へ行きたい。川を渡るために必要なのは", &candidates),
+            Some(0)
+        );
+        // Clear lattice winner: Nazuna is not consulted at all, even in a
+        // dining context.
+        let clear = vec![
+            fabricated("橋", 1000),
+            fabricated("箸", 9000),
+            fabricated("端", 9500),
+        ];
+        assert_eq!(
+            composite.choose("はし", "お腹が空いたので、ご飯を食べるために必要なのは", &clear),
+            Some(0)
+        );
     }
 
     #[test]

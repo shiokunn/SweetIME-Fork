@@ -12,4 +12,5 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 sweet-engine = { path = "../engine" }
 sweet-zenz = { path = "../zenz" }
+sweet-nazuna = { path = "../nazuna" }
 jni = "0.21"
