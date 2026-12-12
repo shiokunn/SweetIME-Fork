@@ -27,6 +27,18 @@
 - Nazuna xsmall の K=4 スコアリングは数十ms級。Adaptive に「低確信度・文脈が効く場面のみ」へ限定すれば実用範囲だが、確定時待ち（上限500ms）との両立は実機での更なる計測が必要。
 - 温度・バッテリーの長時間計測は未実施（Phase 2 相当の継続課題）。
 
+## 2026-12-12: arrows Alpha 実機（Android 16, Dimensity 8350）での Nazuna 本組み込み計測
+
+- 対象: CI 製 APK（`feat/nazuna-integration`、commit `e123c63` 系）＋ zenz xsmall モデル＋ Nazuna xsmall Q8_0 モデルを端末内にダウンロード済み状態
+- 重要観察: **zenz モデルが未導入の状態では Nazuna の推論（refine）が起動しなかった**。zenz モデルを導入してから、zenz＋Nazuna の複合経路として動作することを確認した（原因の完全な切り分けは未実施。少なくとも現行構成では zenz モデル導入が実用上の前提）。
+- ライブ変換の refine 所要時間（`SweetIME` ログ、`refine elapsedMs`、zenz＋Nazuna 複合）: 短文の連続入力で **126–192ms** が中心（8回計測。直後の2回は 2ms = キャッシュ/即時応答）。Nazuna 単体の締切は 300ms に設定しており、範囲内。
+- メモリ（`dumpsys meminfo io.github.sweetime` の TOTAL PSS）:
+  - モデルなし（辞書のみ）: 約 **112.8 MB**
+  - Nazuna モデル配置・トグルON直後: 約 **126.3 MB**
+  - 入力継続後（Nazuna ロード済み）: 約 **163–174 MB**
+  - zenz＋Nazuna 両モデル導入・連続入力直後: 約 **306–317 MB**（314–324MB で変動）
+- 温度（`dumpsys thermalservice`、短時間の連続入力前後）: CPU 41.4→39.3°C、SOC 40.3→38.3°C、SKIN 32.7→32.3°C、BATTERY 30.0°C（変化なし）。短時間計測では発熱の上昇は観測されなかった（むしろ低下は端末アイドル化の影響とみられる）。長時間計測は未実施。
+
 ## 測定の再現方法
 
 ```sh

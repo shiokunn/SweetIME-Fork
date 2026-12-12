@@ -13,9 +13,11 @@
 //! The normalizer mirrors the tokenizer.json rules (prepend `▁`, spaces
 //! become `▁`); BOS (`<s>`) is prepended by the post-processor.
 //!
-//! Status: prototype. Verified against the real `nazuna-xsmall-q8_0.gguf`
-//! in tests that run only when `SWEET_NAZUNA_GGUF`/`SWEET_NAZUNA_TOKENIZER`
-//! point at local files. Not yet wired into the Android IME path.
+//! Verified against the real `nazuna-xsmall-q8_0.gguf` in tests that run
+//! only when `SWEET_NAZUNA_GGUF`/`SWEET_NAZUNA_TOKENIZER` point at local
+//! files. Since the Nazuna integration, the Android IME loads this scorer
+//! as a low-confidence post-reranker behind zenz (see
+//! `CompositeReranker` in `crates/android`).
 
 use std::collections::HashMap;
 use std::path::Path;
