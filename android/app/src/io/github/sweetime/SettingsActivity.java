@@ -522,6 +522,24 @@ public final class SettingsActivity extends Activity {
         TextView note = text("Material 3 のテーマは、Android 12 以降では壁紙の色に合わせます。", 13, theme.subText);
         note.setPadding(dp(4), dp(12), dp(4), 0);
         box.addView(note);
+        LinearLayout preset = card("プリセット");
+        preset.addView(text("Gboard の設定をそのまま取り込むことはできませんが、見た目を近づける推奨値（Material 3 テーマ、"
+                + "背景の濃さ 90%、キーの透明度 35%、角丸 12dp、キー高さ 58dp）をまとめて適用します。",
+                13, theme.subText));
+        Button gboardPreset = button("Gboard風プリセットを適用");
+        gboardPreset.setOnClickListener(v -> {
+            Prefs.keyboard(this).edit()
+                    .putInt(Prefs.THEME, Theme.MATERIAL)
+                    .putInt(Prefs.BG_ALPHA, 90)
+                    .putInt(Prefs.KEY_ALPHA, 35)
+                    .putInt(Prefs.KEY_RADIUS_DP10, 120)
+                    .putInt(Prefs.KEY_HEIGHT_DP, 58)
+                    .putInt(Prefs.FLICK_KEY_HEIGHT_DP, 58)
+                    .apply();
+            show(THEME);
+            Toast.makeText(this, "Gboard風プリセットを適用しました。キーボードを開くと反映されます。", Toast.LENGTH_SHORT).show();
+        });
+        preset.addView(gboardPreset);
         LinearLayout keys = card("キー");
         keys.addView(prefToggle("キーの枠",
                 "キーの背景と影を表示します。オフにすると、押したキーと Enter などの強調キーのほかは文字だけを表示します。",
