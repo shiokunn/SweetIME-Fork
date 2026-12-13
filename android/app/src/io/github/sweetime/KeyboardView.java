@@ -229,6 +229,11 @@ final class KeyboardView extends View {
                    int kanaFlickBrackets, boolean keyPreview, boolean keyBorders, int keyHeightDp,
                    int flickKeyHeightDp, int symbolWidth) {
         this.theme = theme;
+        // Bold labels over a background photo, like common keyboards:
+        // thin strokes disappear into busy images.
+        textPaint.setTypeface(theme.backgroundBitmap != null
+                ? android.graphics.Typeface.DEFAULT_BOLD
+                : android.graphics.Typeface.DEFAULT);
         this.haptic = haptic;
         this.sound = sound;
         this.keyPreview = keyPreview;
@@ -598,8 +603,8 @@ final class KeyboardView extends View {
         // contrasting shadow so they stay readable over busy image areas.
         if (theme.backgroundBitmap != null) {
             int shadow = android.graphics.Color.luminance(theme.text) > 0.5
-                    ? 0x99000000 : 0x99FFFFFF;
-            textPaint.setShadowLayer(6 * density, 0, 2 * density, shadow);
+                    ? 0xCC000000 : 0xCCFFFFFF;
+            textPaint.setShadowLayer(7 * density, 0, 2 * density, shadow);
         } else {
             textPaint.setShadowLayer(0, 0, 0, 0);
         }

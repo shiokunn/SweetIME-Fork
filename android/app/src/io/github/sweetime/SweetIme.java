@@ -449,6 +449,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         toolbar.addView(clipboardButton, new LinearLayout.LayoutParams(dp(TOOLBAR_BUTTON_DP), dp(48)));
         root.addView(toolbar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
         toolbarRow = toolbar;
+        applyToolbarScrim(theme);
 
         keyboard = new KeyboardView(this, theme);
         keyboard.setListener(this);
@@ -775,11 +776,22 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         Native.releaseMemory();
     }
 
+    /** Translucent scrim behind the toolbar when a background photo is
+     * shown, so its icons stay readable over busy image areas. */
+    private void applyToolbarScrim(Theme t) {
+        if (toolbarRow == null || t == null) return;
+        toolbarRow.setBackgroundColor(t.backgroundBitmap != null
+                ? android.graphics.Color.argb(170, android.graphics.Color.red(t.background),
+                        android.graphics.Color.green(t.background), android.graphics.Color.blue(t.background))
+                : 0);
+    }
+
     private void refreshTheme() {
         Theme t = Theme.of(this);
         theme = t;
         t.backgroundDrawnByHost = hostView != null;
         if (hostView != null) hostView.invalidate();
+        applyToolbarScrim(t);
         if (inputRoot != null) {
             inputRoot.setBackgroundColor(t.backgroundBitmap != null ? 0 : t.background);
             panelTitle.setTextColor(t.text);

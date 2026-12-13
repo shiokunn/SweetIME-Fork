@@ -530,7 +530,7 @@ public final class SettingsActivity extends Activity {
         // choice yet, keys default to translucent (see Theme).
         boolean hasBg = !Prefs.text(this, Prefs.BG_IMAGE, "").isEmpty();
         boolean keyAlphaUnset = !Prefs.keyboard(this).contains(Prefs.KEY_ALPHA);
-        int keyAlphaNow = Prefs.number(this, Prefs.KEY_ALPHA, (hasBg && keyAlphaUnset) ? 45 : 100);
+        int keyAlphaNow = Prefs.number(this, Prefs.KEY_ALPHA, (hasBg && keyAlphaUnset) ? 35 : 100);
         keys.addView(percentSlider("キーの透明度", Prefs.KEY_ALPHA, keyAlphaNow));
         keys.addView(radiusSlider());
         LinearLayout bg = card("背景画像");
