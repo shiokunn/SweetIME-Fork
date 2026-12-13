@@ -74,6 +74,21 @@ public final class BgCropActivity extends Activity {
         buttons.addView(ok, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         root.addView(buttons);
+        // Edge-to-edge: keep the title and buttons clear of the system bars
+        // (on-device the buttons sat under the navigation bar).
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = 0;
+            int bottom = 0;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                top = insets.getInsets(android.view.WindowInsets.Type.statusBars()).top;
+                bottom = insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(0, top, 0, bottom);
+            return insets;
+        });
         setContentView(root);
     }
 
