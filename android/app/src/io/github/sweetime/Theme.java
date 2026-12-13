@@ -123,7 +123,7 @@ final class Theme {
         // default to translucent keys so the photo shows through (the
         // settings slider still overrides this, down to the floor below).
         boolean keyAlphaUnset = !Prefs.keyboard(c).contains(Prefs.KEY_ALPHA);
-        int keyAlphaDef = (t.backgroundBitmap != null && keyAlphaUnset) ? 45 : 100;
+        int keyAlphaDef = (t.backgroundBitmap != null && keyAlphaUnset) ? 35 : 100;
         int keyAlphaPct = Math.max(0, Math.min(100, Prefs.number(c, Prefs.KEY_ALPHA, keyAlphaDef)));
         t.keyAlpha = keyAlphaPct * 255 / 100;
         int radius10 = Prefs.number(c, Prefs.KEY_RADIUS_DP10, -1);
@@ -133,7 +133,7 @@ final class Theme {
         if (t.backgroundBitmap != null) {
             // Contrast floor: translucent keys over a busy photo need a
             // minimum fill opacity or labels disappear into the image.
-            t.keyAlpha = Math.max(t.keyAlpha, 70);
+            t.keyAlpha = Math.max(t.keyAlpha, 55);
         }
         return t;
     }
