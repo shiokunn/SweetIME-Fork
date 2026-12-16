@@ -14,6 +14,27 @@ pub(crate) fn pool() -> &'static rayon::ThreadPool {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
     POOL.get_or_init(|| {
         let avail = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // Android: cap the team at the big cores. On big.LITTLE parts an
+        // unpinned pool sized to all cores puts workers on little cores,
+        // where the slowest worker gates every team barrier; measured on
+        // Dimensity 8350 the same forward runs ~2x slower that way than
+        // pinned to big cores only (and little cores alone are ~3x slower
+        // per core). Big cores are identified from the scheduler capacity
+        // (little ≈ 1/5 of big), falling back to max frequency.
+        #[cfg(target_os = "android")]
+        if let Some(plan) = android_pool_plan() {
+            let pins = plan.pins;
+            return rayon::ThreadPoolBuilder::new()
+                .num_threads(plan.threads)
+                .thread_name(|i| format!("sweet-zenz-{i}"))
+                .start_handler(move |idx| {
+                    if !pins.is_empty() {
+                        pin_current_thread(pins[idx % pins.len()]);
+                    }
+                })
+                .build()
+                .expect("thread pool");
+        }
         // Leave headroom for OS/UI threads while allowing multi-row batches to
         // use enough hardware prefetch streams to saturate L3/DRAM bandwidth.
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -34,6 +55,107 @@ pub(crate) fn pool() -> &'static rayon::ThreadPool {
             .build()
             .expect("thread pool")
     })
+}
+
+#[cfg(target_os = "android")]
+struct AndroidPoolPlan {
+    threads: usize,
+    /// CPUs to pin workers to (round-robin); empty = do not pin.
+    pins: Vec<usize>,
+}
+
+/// Sizes the pool from the CPUs this process may currently run on
+/// (affinity mask): at most four threads, pinned to the big cluster when
+/// it is a proper subset of the allowed CPUs. Returns `None` when the
+/// sysfs/scheduler facts cannot be read, leaving the generic sizing.
+#[cfg(target_os = "android")]
+fn android_pool_plan() -> Option<AndroidPoolPlan> {
+    let allowed = allowed_cpus()?;
+    if allowed.is_empty() {
+        return None;
+    }
+    // Keep a CPU when `value * den >= max * num`.
+    let (values, num, den) = match read_per_cpu_values(&allowed, "cpu_capacity") {
+        // Capacity: little cores are ~1/5 of big, so half the max splits well.
+        Some(values) => (values, 1u64, 2u64),
+        // Max frequency: little ≈ 2/3 of big on current parts, use 3/4.
+        None => (
+            read_per_cpu_values(&allowed, "cpufreq/cpuinfo_max_freq")?,
+            3u64,
+            4u64,
+        ),
+    };
+    let max = values.iter().map(|&(_, v)| v).max()?;
+    if max == 0 {
+        return None;
+    }
+    let big: Vec<usize> = values
+        .iter()
+        .filter(|&&(_, v)| v * den >= max * num)
+        .map(|&(cpu, _)| cpu)
+        .collect();
+    if big.is_empty() {
+        return None;
+    }
+    // Pin only when the big cluster is a proper subset of what is allowed:
+    // when every allowed CPU counts as big (homogeneous SoC, or a
+    // background cpuset with little cores only) pinning would hard-bind
+    // workers to whichever set happened to be allowed at pool creation.
+    let pins = if big.len() < allowed.len() {
+        big.clone()
+    } else {
+        Vec::new()
+    };
+    Some(AndroidPoolPlan {
+        threads: big.len().clamp(1, 4),
+        pins,
+    })
+}
+
+#[cfg(target_os = "android")]
+fn read_per_cpu_values(cpus: &[usize], suffix: &str) -> Option<Vec<(usize, u64)>> {
+    let mut values = Vec::with_capacity(cpus.len());
+    for &cpu in cpus {
+        let path = format!("/sys/devices/system/cpu/cpu{cpu}/{suffix}");
+        let text = std::fs::read_to_string(path).ok()?;
+        values.push((cpu, text.trim().parse().ok()?));
+    }
+    Some(values)
+}
+
+/// CPUs in this process's affinity mask. The mask buffer is treated as the
+/// kernel's little-endian bit array directly, so no `cpu_set_t` layout
+/// assumptions are needed.
+#[cfg(target_os = "android")]
+fn allowed_cpus() -> Option<Vec<usize>> {
+    let mut mask = [0u8; 128];
+    let rc = unsafe {
+        libc::sched_getaffinity(0, mask.len(), mask.as_mut_ptr().cast::<libc::cpu_set_t>())
+    };
+    if rc != 0 {
+        return None;
+    }
+    let mut cpus = Vec::new();
+    for (byte, bits) in mask.iter().enumerate() {
+        for bit in 0..8 {
+            if bits >> bit & 1 == 1 {
+                cpus.push(byte * 8 + bit);
+            }
+        }
+    }
+    Some(cpus)
+}
+
+/// Best-effort pin of the current thread to one CPU. Failures (e.g. the
+/// CPU is outside the current cpuset in the background) are ignored: the
+/// thread then runs wherever the scheduler puts it.
+#[cfg(target_os = "android")]
+fn pin_current_thread(cpu: usize) {
+    let mut mask = [0u8; 128];
+    mask[cpu / 8] |= 1 << (cpu % 8);
+    unsafe {
+        libc::sched_setaffinity(0, mask.len(), mask.as_ptr().cast::<libc::cpu_set_t>());
+    }
 }
 
 #[derive(Clone, Copy)]

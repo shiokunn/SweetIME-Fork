@@ -185,7 +185,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     // Debounce previews to limit load during continuous typing. Enter starts
     // the matching job immediately but only waits briefly for its result.
-    private static final long LIVE_DELAY_MS = 250;
+    // 120ms: a zenz-only refine measures ~10ms mean / ~30ms max on device and
+    // a superseded refine is cancelled between layers, so the shorter settle
+    // mostly buys preview freshness instead of extra cancelled work.
+    private static final long LIVE_DELAY_MS = 120;
     private static final long ENTER_WAIT_MS = 500;
 
     private final class LiveJob implements Runnable {
